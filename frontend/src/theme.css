@@ -460,6 +460,15 @@ body {
 /* An icon alone (⋯): a line tall, as the label's line makes the others. */
 .btn-icon svg { height: 1lh; margin-right: 0; }
 
+/* Segmented: buttons that belong together as one pill (the Queue's moves).
+   The group draws the border, so it stands as tall as a pill beside it. */
+.btn-segmented { display: inline-flex; border: 1px solid var(--border); border-radius: 25px; }
+.btn-segmented > .btn { border: 0; border-radius: 0; }
+.btn-segmented > .btn + .btn { border-left: 1px solid var(--border); }
+.btn-segmented > .btn:first-child { border-radius: 25px 0 0 25px; padding-left: 14px; }
+.btn-segmented > .btn:last-child { border-radius: 0 25px 25px 0; padding-right: 14px; }
+.btn-segmented > .btn:focus-visible { outline-offset: -2px; }
+
 /* Filter pills */
 .filter-pill {
   padding: 6px 12px;

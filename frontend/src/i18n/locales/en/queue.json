@@ -240,6 +240,7 @@
     "selected_one": "{{count}} selected",
     "selected_other": "{{count}} selected",
     "editSettings": "Edit settings",
+    "move": "Move",
     "moveTop": "Move to top",
     "moveUp": "Move up",
     "moveDown": "Move down",

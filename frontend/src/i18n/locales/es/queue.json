@@ -266,6 +266,7 @@
     "selected_many": "{{count}} seleccionados",
     "selected_other": "{{count}} seleccionados",
     "editSettings": "Editar configuración",
+    "move": "Mover",
     "moveTop": "Mover al principio",
     "moveUp": "Subir",
     "moveDown": "Bajar",

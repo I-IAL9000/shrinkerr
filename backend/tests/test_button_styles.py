@@ -2,6 +2,7 @@
 from its classes (.btn-sm, .btn-xs, .btn-pill …, theme.css), never from an
 inline style. Settings' Export and Import were different sizes, and 75
 buttons had set their own, in about 20 combinations."""
+import json
 import re
 from pathlib import Path
 
@@ -115,3 +116,22 @@ def test_the_queues_selection_bar_looks_like_the_scanners():
     assert count in bar and count in scanner
     for box in ('gap: 6', 'padding: "8px 12px"', 'background: "var(--bg-card)"'):
         assert box in bar and box in scanner, box
+
+
+def test_the_queues_moves_are_one_segmented_pill():
+    """Four arrow pills side by side read as four actions. They are one, moving
+    the selection, so they sit in one pill split by thin lines. The group draws
+    the border, so it stands as tall as the pills beside it."""
+    bar = (ROOT / "components/QueueControlPanel.tsx").read_text()
+    start = bar.index('<div className="btn-segmented" role="group" aria-label={t("queue:panel.move")}>')
+    group = bar[start:bar.index("</div>", start)]
+    moves = ["onMoveTop", "onMoveUp", "onMoveDown", "onMoveBottom"]
+    assert re.findall(r"onClick=\{(onMove\w+)\}", group) == moves
+    assert len(re.findall(r"onClick=\{onMove\w+\}", bar)) == 4  # none outside it
+    css = (ROOT / "theme.css").read_text()
+    assert re.search(r"\.btn-segmented \{[^}]*border: 1px solid var\(--border\);[^}]*border-radius: 25px", css)
+    assert ".btn-segmented > .btn { border: 0; border-radius: 0; }" in css
+    assert ".btn-segmented > .btn + .btn { border-left: 1px solid var(--border); }" in css
+    assert ".btn-segmented > .btn:focus-visible { outline-offset: -2px; }" in css  # else the next one covers the ring
+    for lang in ("en", "es"):
+        assert json.loads((ROOT / f"i18n/locales/{lang}/queue.json").read_text())["panel"]["move"], lang

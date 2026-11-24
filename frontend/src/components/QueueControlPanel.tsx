@@ -67,18 +67,21 @@ export default function QueueControlPanel({
       <span style={{ fontSize: 11, color: "var(--accent-text)", fontWeight: 600 }}>{t("queue:panel.selected", { count: selectedCount })}</span>
       <span style={{ width: 1, height: 14, background: "var(--border)" }} />
 
-      <button className="btn btn-sm btn-pill btn-secondary btn-icon" onClick={onMoveTop} title={t("queue:panel.moveTop")} aria-label={t("queue:panel.moveTop")}>
-        {icon(<><line x1="4" y1="4" x2="20" y2="4"/><polyline points="12 10 6 16"/><polyline points="12 10 18 16"/><line x1="12" y1="10" x2="12" y2="20"/></>)}
-      </button>
-      <button className="btn btn-sm btn-pill btn-secondary btn-icon" onClick={onMoveUp} title={t("queue:panel.moveUp")} aria-label={t("queue:panel.moveUp")}>
-        {icon(<><polyline points="12 5 6 11"/><polyline points="12 5 18 11"/><line x1="12" y1="5" x2="12" y2="19"/></>)}
-      </button>
-      <button className="btn btn-sm btn-pill btn-secondary btn-icon" onClick={onMoveDown} title={t("queue:panel.moveDown")} aria-label={t("queue:panel.moveDown")}>
-        {icon(<><polyline points="12 19 6 13"/><polyline points="12 19 18 13"/><line x1="12" y1="19" x2="12" y2="5"/></>)}
-      </button>
-      <button className="btn btn-sm btn-pill btn-secondary btn-icon" onClick={onMoveBottom} title={t("queue:panel.moveBottom")} aria-label={t("queue:panel.moveBottom")}>
-        {icon(<><line x1="4" y1="20" x2="20" y2="20"/><polyline points="12 14 6 8"/><polyline points="12 14 18 8"/><line x1="12" y1="14" x2="12" y2="4"/></>)}
-      </button>
+      {/* The moves: one segmented pill. */}
+      <div className="btn-segmented" role="group" aria-label={t("queue:panel.move")}>
+        <button className="btn btn-sm btn-pill btn-secondary btn-icon" onClick={onMoveTop} title={t("queue:panel.moveTop")} aria-label={t("queue:panel.moveTop")}>
+          {icon(<><line x1="4" y1="4" x2="20" y2="4"/><polyline points="12 10 6 16"/><polyline points="12 10 18 16"/><line x1="12" y1="10" x2="12" y2="20"/></>)}
+        </button>
+        <button className="btn btn-sm btn-pill btn-secondary btn-icon" onClick={onMoveUp} title={t("queue:panel.moveUp")} aria-label={t("queue:panel.moveUp")}>
+          {icon(<><polyline points="12 5 6 11"/><polyline points="12 5 18 11"/><line x1="12" y1="5" x2="12" y2="19"/></>)}
+        </button>
+        <button className="btn btn-sm btn-pill btn-secondary btn-icon" onClick={onMoveDown} title={t("queue:panel.moveDown")} aria-label={t("queue:panel.moveDown")}>
+          {icon(<><polyline points="12 19 6 13"/><polyline points="12 19 18 13"/><line x1="12" y1="19" x2="12" y2="5"/></>)}
+        </button>
+        <button className="btn btn-sm btn-pill btn-secondary btn-icon" onClick={onMoveBottom} title={t("queue:panel.moveBottom")} aria-label={t("queue:panel.moveBottom")}>
+          {icon(<><line x1="4" y1="20" x2="20" y2="20"/><polyline points="12 14 6 8"/><polyline points="12 14 18 8"/><line x1="12" y1="14" x2="12" y2="4"/></>)}
+        </button>
+      </div>
       <span style={{ width: 1, height: 14, background: "var(--border)" }} />
 
       {/* Add to Queue's dialog, as the Scanner's Add to queue: the primary. */}
