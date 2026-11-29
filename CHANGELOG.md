@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo mode never hands out the API key, backups or download scripts; links in the in-app changelog only open http(s) addresses; scan progress and cancel files live in the data folder instead of fixed names in `/tmp`.
 
 ### Fixed
+- **Posters keep loading as you scroll a long list**: every title scrolled past was fetched first, in order, so half way down the posters on screen waited behind all of them, and one failed request stopped the rest until you scrolled again. The poster view now fetches what's on screen first, gives up on a request after 30 seconds, and tries titles that didn't come back again 10 seconds later.
+- **A title's ⋯ menu leaves your selection alone**: ignoring (or rescanning, or queueing…) one title unticked every other title you'd picked. They stay ticked now, and a title you ignore, remove or trash from its menu is unticked.
 - **Select all, then Ignore, Rescan, Rename or a Sonarr / Radarr action** said nothing was selected, or did nothing: they act on every file the filter lists now (Ignore in one go, however many).
 - **Files Shrinkerr cleaned up or converted keep their Added date**: a rescan dated each by Shrinkerr's rewrite, so they showed as newly added (top of Newest, in Added: last 7 days). Files rewritten since their last scan are covered too.
 - **Two conversions finishing together keep their before / after frames**: each deleted the other's while it was still finishing its checks, and both jobs said their frames were deleted.

@@ -380,9 +380,9 @@ export const getVmafStatus = () =>
   apiFetch<{ vmaf_available: boolean }>("/jobs/vmaf-status");
 export const getSystemMetrics = () =>
   apiFetch<any>("/stats/system");
-export const resolvePosterMetadata = (paths: string[]) =>
+export const resolvePosterMetadata = (paths: string[], signal?: AbortSignal) =>
   apiFetch<Record<string, { title: string; year: string | null; poster_url: string | null; source: string }>>(
-    "/posters/resolve", { method: "POST", body: JSON.stringify({ paths }) }
+    "/posters/resolve", { method: "POST", body: JSON.stringify({ paths }), signal }
   );
 export interface TMDBSearchResult {
   tmdb_id: number;

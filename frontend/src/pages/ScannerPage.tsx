@@ -632,6 +632,7 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
       refreshStats();
       setLoadedFiles(new Map());
       toast(t("scanner:toasts.trashed", { count: deleted }), "success");
+      return true;
     } finally {
       setBulkAction(null);
     }
@@ -652,6 +653,7 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
       refreshStats();
       setLoadedFiles(new Map());
       toast(t("scanner:toasts.removedFromList", { count: selected.length }), "success");
+      return true;
     } finally {
       setBulkAction(null);
     }
@@ -717,6 +719,7 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
       refreshStats();
       setLoadedFiles(new Map());
       toast(t("scanner:toasts.ignored", { count: paths.length }), "success");
+      return true;
     } finally {
       setBulkAction(null);
     }
@@ -1119,10 +1122,12 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
 
   // A poster's ⋯ menu (v0.10.0): the selection bar's actions on that title —
   // it becomes the selection, and the action runs once it has (the handlers
-  // read the selection).
-  const [titleAction, setTitleAction] = useState<{ path: string; run: string } | null>(null);
-  const titleActions: Record<string, () => void> = {
-    queue: handleAddToQueue, detect: handleBulkDetectLanguages, rescan: handleBulkRescan,
+  // read the selection). The selection it found comes back afterwards: the
+  // actions clear it, so ignoring one title unticked every other one.
+  const [titleAction, setTitleAction] = useState<{ path: string; run: string; before: { paths: Set<string>; all: boolean } } | null>(null);
+  const titleActions: Record<string, () => unknown> = {
+    queue: () => { handleAddToQueue(); setEstimateKeepsSelection(true); },
+    detect: handleBulkDetectLanguages, rescan: handleBulkRescan,
     rename: handleRename,
     quickCheck: () => handleHealthCheck("quick"), thoroughCheck: () => handleHealthCheck("thorough"),
     upgrade: () => handleBulkArrAction("upgrade"), missing: () => handleBulkArrAction("missing"),
@@ -1131,16 +1136,28 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
   };
   useEffect(() => {
     if (!titleAction || selectAllActive || selectedPaths.size !== 1 || !selectedPaths.has(titleAction.path)) return;
-    const run = titleActions[titleAction.run];
+    const { path, run, before } = titleAction;
     setTitleAction(null);
-    run?.();
+    const restore = (done: unknown) => {
+      if (done === true && ["ignore", "remove", "trash"].includes(run)) {
+        // Ignored, removed or trashed: no longer ticked (it may have left the list).
+        setSelectAllActive(false);
+        setSelectedPaths(before.all
+          ? selectAllExcept(path, folders, folder => loadedFiles.get(folder)?.map(f => f.file_path))
+          : new Set([...before.paths].filter(p => p !== path && !(path.endsWith("/") && p.startsWith(path)))));
+        return;
+      }
+      setSelectAllActive(before.all);
+      setSelectedPaths(before.paths);
+    };
+    Promise.resolve(titleActions[run]?.()).then(restore, () => restore(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [titleAction, selectedPaths, selectAllActive]);
   const titleMenu = (path: string, mediaType?: string | null) => {
     const item = (label: string, run: string, danger = false) => ({ label, danger, onSelect: () => {
+      setTitleAction({ path, run, before: { paths: selectedPaths, all: selectAllActive } });
       setSelectAllActive(false);
       setSelectedPaths(new Set([path]));
-      setTitleAction({ path, run });
     } });
     return [
       item(t("common:actions.addToQueue"), "queue"),

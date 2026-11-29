@@ -151,6 +151,19 @@ const CARD_MIN_W = 160;
 const CARD_GAP = 16;
 const CARD_H = 330; // poster (240) + info (90)
 const OVERSCAN = 3; // extra rows above/below viewport
+// Posters asked for at a time, how long a request may take, and how long
+// titles that didn't come back wait before they're asked for again.
+const RESOLVE_BATCH = 20;
+const RESOLVE_TIMEOUT_MS = 30_000;
+const RESOLVE_RETRY_MS = 10_000;
+
+// How far the grid's top is scrolled past the top of the page's scroll box.
+// Its offsetTop was from .scanner-results (positioned), which left out
+// everything above the grid: the rows taken for on screen were one too far down.
+const scrolledPast = (scrollBox: HTMLElement, grid: HTMLElement) =>
+  Math.max(0, scrollBox.getBoundingClientRect().top - grid.getBoundingClientRect().top);
+
+const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
 
 export default function PosterGrid({
   folders, filter = "all", search,
@@ -181,9 +194,10 @@ export default function PosterGrid({
   const [scrollTop, setScrollTop] = useState(0);
   const [containerWidth, setContainerWidth] = useState(1200);
   const containerRef = useRef<HTMLDivElement>(null);
-  const pendingPaths = useRef<Set<string>>(new Set());
   const resolving = useRef(false);
-  const resolveQueue = useRef<string[]>([]);
+  // Titles that didn't come back: when to ask for them again.
+  const retryAt = useRef<Map<string, number>>(new Map());
+  const [resolveTick, setResolveTick] = useState(0);
   const lastClickedGroup = useRef<string | null>(null);
 
   const groups = useMemo(() => sortGroups(groupFolders(folders, mediaRoots), sortBy, sortDir), [folders, mediaRoots, sortBy, sortDir]);
@@ -230,17 +244,6 @@ export default function PosterGrid({
     onToggleSelect(g ? groupSelectPath(g) : groupKey + "/");
   }, [groups, isSelected, onToggleSelect]);
 
-  // Reset pending set when folders change (e.g. after rescan)
-  // When the folder set changes (e.g. search narrowing), clear pending requests
-  // so we don't keep processing stale batches for folders no longer visible
-  useEffect(() => {
-    pendingPaths.current.clear();
-    resolveQueue.current = [];
-    // Reset the resolving gate so the effect can start a fresh batch for the new set
-    resolving.current = false;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folders.length]);
-
   // When the filter changes, close any expanded card and cancel in-flight file loads
   // so we don't show stale file lists against a new filter.
   useEffect(() => {
@@ -269,7 +272,7 @@ export default function PosterGrid({
     if (!scrollParent) return;
     const update = () => {
       if (containerRef.current) {
-        setScrollTop(Math.max(0, scrollParent.scrollTop - containerRef.current.offsetTop));
+        setScrollTop(scrolledPast(scrollParent, containerRef.current));
       }
     };
     // At most once per frame (FE#6): scroll events fire faster than that,
@@ -308,7 +311,7 @@ export default function PosterGrid({
             requestAnimationFrame(() => {
               const sp = containerRef.current?.closest(".main-content") as HTMLElement | null;
               if (sp && containerRef.current) {
-                setScrollTop(Math.max(0, sp.scrollTop - containerRef.current.offsetTop));
+                setScrollTop(scrolledPast(sp, containerRef.current));
               }
             });
           }
@@ -350,49 +353,53 @@ export default function PosterGrid({
     endRow = Math.min(rowCount, Math.max(endRow, expandedRow + OVERSCAN + 2));
   }
 
-  // Resolve posters for visible groups — queue what we don't have
   const expandAbortCtrl = useRef<AbortController | null>(null);
   const expandRequestGen = useRef(0);
 
+  // Posters for the titles in view (v0.10.0): those on screen first, then the
+  // rows below, then those above — one request at a time, with a time limit,
+  // and again after every answer. Every title scrolled past used to be queued
+  // and asked for in that order, so half way down a long list the posters on
+  // screen waited behind all of them; and a request that failed last left the
+  // rest unasked until the next scroll.
+  const firstRow = Math.min(endRow, Math.max(startRow, Math.floor(scrollTop / rowH)));
   useEffect(() => {
-    const startIdx = startRow * colCount;
-    const endIdx = Math.min(groups.length, (endRow + 1) * colCount);
-    for (let i = startIdx; i < endIdx; i++) {
-      const k = groups[i].key;
-      if (!posterMeta.has(k) && !pendingPaths.current.has(k)) {
-        pendingPaths.current.add(k);
-        resolveQueue.current.push(k);
+    if (resolving.current) return;
+    const now = Date.now();
+    const rows = [...range(firstRow, endRow), ...range(startRow, firstRow).reverse()];
+    const batch: string[] = [];
+    for (const row of rows) {
+      for (let i = row * colCount; i < Math.min(groups.length, (row + 1) * colCount); i++) {
+        const k = groups[i].key;
+        if (batch.length < RESOLVE_BATCH && !posterMeta.has(k) && (retryAt.current.get(k) ?? 0) <= now) batch.push(k);
       }
     }
-
-    if (resolveQueue.current.length === 0 || resolving.current) return;
+    if (!batch.length) return;
 
     resolving.current = true;
-    const batch = [...resolveQueue.current];
-    resolveQueue.current = [];
-
-    (async () => {
-      for (let i = 0; i < batch.length; i += 20) {
-        const chunk = batch.slice(i, i + 20);
-        try {
-          const data = await resolvePosterMetadata(chunk);
-          setPosterMeta(prev => {
-            const next = new Map(prev);
-            for (const [k, v] of Object.entries(data)) next.set(k, v);
-            return next;
-          });
-        } catch (err) { /* ignore */ }
-        for (const k of chunk) pendingPaths.current.delete(k);
-        // Short breather between batches (cache hits are fast; this mainly paces uncached TMDB calls)
-        if (i + 20 < batch.length) await new Promise(r => setTimeout(r, 50));
-      }
-      resolving.current = false;
-      // If more items queued while resolving, trigger another round
-      if (resolveQueue.current.length > 0) {
-        setPosterMeta(prev => new Map(prev)); // Force re-render to trigger effect
-      }
-    })();
-  }, [startRow, endRow, groups, posterMeta.size]);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), RESOLVE_TIMEOUT_MS);
+    resolvePosterMetadata(batch, ctrl.signal)
+      .then(data => {
+        setPosterMeta(prev => {
+          const next = new Map(prev);
+          for (const [k, v] of Object.entries(data)) next.set(k, v);
+          return next;
+        });
+        return data;
+      })
+      .catch(() => ({} as Record<string, unknown>))
+      .then(data => {
+        const missed = batch.filter(k => !(k in data));
+        for (const k of missed) retryAt.current.set(k, Date.now() + RESOLVE_RETRY_MS);
+        if (missed.length) setTimeout(() => setResolveTick(n => n + 1), RESOLVE_RETRY_MS);
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        resolving.current = false;
+        setResolveTick(n => n + 1);
+      });
+  }, [firstRow, startRow, endRow, colCount, groups, posterMeta, resolveTick]);
 
   // `quiet`: a reload of the open title — its list stays until the new one comes.
   const loadTitleFiles = useCallback(async (key: string, quiet = false) => {
@@ -714,8 +721,7 @@ export default function PosterGrid({
               next.delete(fixModalGroup.key);
               return next;
             });
-            pendingPaths.current.delete(fixModalGroup.key);
-            resolveQueue.current.push(fixModalGroup.key);
+            retryAt.current.delete(fixModalGroup.key);
             setFixModalGroup(null);
           }}
         />
