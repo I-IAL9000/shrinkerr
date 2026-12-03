@@ -285,9 +285,18 @@ You need a mapping when:
 4. NZBGet → Settings → Extension Scripts, enable `Shrinkerr` and Save.
 5. Reload scripts (Settings page footer) or restart NZBGet.
 6. The script's URL and API key are baked in at download time — no
-   extra config inside NZBGet.
+   extra config inside NZBGet. NZBGet → Settings → Shrinkerr shows them;
+   **Test Connection** there checks them, and the Sonarr / Radarr Shrinkerr
+   checks tags in, without waiting for a download.
 7. In Sonarr/Radarr, tag any series/movies you want auto-queued with
    the tag you configured in step 2.
+
+The download is a single file: NZBGet reads its settings and the Test
+Connection button from the top of the script, so it needs no
+`manifest.json`. A copy of the repository's `nzbget-extension/Shrinkerr`
+folder has one, and NZBGet then shows the manifest's settings instead
+(`http://localhost:6680` and no key): set the URL, and leave the key empty
+to use the one built into the script.
 
 ### SABnzbd script installation
 
@@ -345,10 +354,11 @@ registered in Shrinkerr.
 Shrinkerr refused the script's API key. Shrinkerr's log says why, in an
 `[AUTH] Refused GET /api/settings/nzbget-config` line: no key was sent, or
 another one. The script's log says which key it sent (`Shrinkerr API key:`,
-with its last four characters). Scripts downloaded before 0.10.0 never sent
+with its last four characters). Scripts downloaded before 0.9.163 never sent
 the key built into them: download the script again. Otherwise copy the key
 from Settings → System → Authentication into NZBGet → Settings → Shrinkerr →
 ShrinkerrApiKey (it overrides the one built in), Save and reload NZBGet.
+**Test Connection** there checks the URL and key straight away.
 
 **`File not found: ...`** or **`Probe failed: ...`** in NZBGet/SABnzbd
 logs, or a job that failed with **`Source file no longer exists`** or
