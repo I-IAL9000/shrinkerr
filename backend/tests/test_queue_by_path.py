@@ -192,3 +192,30 @@ async def test_insert_next_puts_the_jobs_first(env):
     urgent = file("Urgent.mkv", probe([track(1, "eng")]))
     await add_jobs_by_path(AddByPathRequest(file_paths=[urgent], insert_next=True))
     assert [j["file_path"] for j in await _jobs(db_path)] == [urgent, first]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("condition", [{"type": "arr_tag", "operator": "is", "value": "convert"},
+                                       {"type": "directory", "operator": "is", "value": "/media/TV2/RealityTV"}])
+async def test_rules_match_a_download_by_the_show_its_script_found(env, condition):
+    """A download is still in NZBGet's folder: rules found no Sonarr tag
+    (looked up by the show's folder) and no media directory, so "convert"-
+    tagged reality shows didn't get their rule (Dec 2026). The script sends
+    the series it matched in Sonarr: its tags and its folder, as Shrinkerr
+    sees it, count for the rule."""
+    from backend.routes.jobs import AddByPathRequest, add_jobs_by_path
+    db_path, file = env
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sonarr_path_mapping', '/media/TV2=/tv')")
+        await db.execute(
+            "INSERT INTO encoding_rules (name, match_conditions, priority, action, enabled, created_at, nvenc_cq) "
+            "VALUES ('Reality', ?, 0, 'encode', 1, '2026-12-03T00:00:00', 36)",
+            (json.dumps({"match_mode": "any", "conditions": [condition]}),))
+        await db.commit()
+    found = file("Show.S01E02.1080p.WEB-DL.mkv", probe([track(1, "eng")]))
+    other = file("Other.S01E02.1080p.WEB-DL.mkv", probe([track(1, "eng")]))
+    series = {"service": "sonarr", "path": "/tv/RealityTV/Show", "tags": ["Convert"]}
+    await add_jobs_by_path(AddByPathRequest(file_paths=[found], arr_item=series, nzbget_category="TV"))
+    await add_jobs_by_path(AddByPathRequest(file_paths=[other], nzbget_category="TV"))  # an older script
+    cq = {j["file_path"]: j["nvenc_cq"] for j in await _jobs(db_path)}
+    assert cq[found] == 36 and cq[other] != 36

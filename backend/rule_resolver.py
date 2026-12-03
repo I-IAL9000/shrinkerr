@@ -263,10 +263,12 @@ def _check_condition(cond: dict, file_path: str, scan_row: dict,
         listed = file_path in (views or {}).get(str(value), set())
         return not listed if op == "is_not" else listed
 
-    # 1. Directory — always prefix match, ignore operator
+    # 1. Directory — always prefix match, ignore operator. A download still
+    # in the client's folder: the series / movie folder its script found.
     if ctype == "directory":
         dir_prefix = value.rstrip("/") + "/"
-        return file_path.startswith(dir_prefix)
+        library = (extra_context or {}).get("library_folder") or ""
+        return file_path.startswith(dir_prefix) or bool(library) and (library.rstrip("/") + "/").startswith(dir_prefix)
 
     # 2. Source — detect from filename
     if ctype == "source":
@@ -637,6 +639,9 @@ async def resolve_rules_for_batch(file_paths: list[str], extra_context: dict | N
                             if pair not in folder_metadata[folder]:
                                 folder_metadata[folder].append(pair)
 
+        # The tags of the series / movie a download's script found (add-by-path).
+        found_tags = frozenset((extra_context or {}).get("arr_tags") or ())
+
         # Resolve each file
         results: dict[str, Optional[dict]] = {}
         for fp in file_paths:
@@ -650,8 +655,8 @@ async def resolve_rules_for_batch(file_paths: list[str], extra_context: dict | N
                 if not conditions:
                     continue
 
-                cond_results = [_check_condition(c, fp, scan_row, meta, extra_context, arr_tags.get(fp, frozenset()),
-                                                 views, title_ctx)
+                cond_results = [_check_condition(c, fp, scan_row, meta, extra_context,
+                                                 arr_tags.get(fp, frozenset()) | found_tags, views, title_ctx)
                                 for c in conditions]
 
                 if match_mode == "all":

@@ -48,7 +48,13 @@ CATEGORY = os.environ.get("NZBPP_CATEGORY", "")
 TOTAL_STATUS = os.environ.get("NZBPP_TOTALSTATUS", "")
 
 SHRINKERR_URL = os.environ.get("NZBPO_SHRINKERRURL", "__SHRINKERR_URL__").rstrip("/")
-SHRINKERR_KEY = os.environ.get("NZBPO_SHRINKERRAPIKEY", "__SHRINKERR_API_KEY__")
+# The key set in NZBGet → Settings → Shrinkerr (passed even when empty), else
+# the one Shrinkerr built into this copy. The placeholder is spelled in two
+# parts below: the download replaces every whole one, and the "no key" check
+# then read 'key != <the key>', so the right key was never sent (v0.10.0).
+KEY_SET = os.environ.get("NZBPO_SHRINKERRAPIKEY", "").strip()
+KEY_BUILT_IN = "__SHRINKERR_API_KEY__"
+SHRINKERR_KEY = KEY_SET or (KEY_BUILT_IN if KEY_BUILT_IN != "__SHRINKERR_" + "API_KEY__" else "")
 
 # ---------------------------------------------------------------------------
 # Video file extensions we consider "media"
@@ -95,10 +101,17 @@ def api_request(url, method="GET", data=None, headers=None):
 
 def shrinkerr_headers():
     """Return headers dict with the Shrinkerr API key (if configured)."""
-    h = {}
-    if SHRINKERR_KEY and SHRINKERR_KEY != "__SHRINKERR_API_KEY__":
-        h["X-Api-Key"] = SHRINKERR_KEY
-    return h
+    return {"X-Api-Key": SHRINKERR_KEY} if SHRINKERR_KEY else {}
+
+
+def log_key_source():
+    """Which Shrinkerr API key this sends (its last four characters)."""
+    if KEY_SET:
+        log(f"Shrinkerr API key: the one set in NZBGet → Settings → Shrinkerr (ends {KEY_SET[-4:]})")
+    elif SHRINKERR_KEY:
+        log(f"Shrinkerr API key: the one built into this script (ends {SHRINKERR_KEY[-4:]})")
+    else:
+        log("Shrinkerr API key: none — no API key is set in NZBGet → Settings → Shrinkerr or built into this script")
 
 
 # ---------------------------------------------------------------------------
@@ -110,7 +123,7 @@ def fetch_config():
     return api_request(url, headers=shrinkerr_headers())
 
 
-def queue_files(file_paths, priority, category=None):
+def queue_files(file_paths, priority, category=None, item=None):
     """POST files to Shrinkerr for conversion. Returns number of jobs added."""
     data = {
         "file_paths": file_paths,
@@ -120,6 +133,8 @@ def queue_files(file_paths, priority, category=None):
     }
     if category:
         data["nzbget_category"] = category
+    if item:
+        data["arr_item"] = item  # the series / movie found: rules match its tags and folder
 
     result = api_request(
         f"{SHRINKERR_URL}/api/jobs/add-by-path",
@@ -421,7 +436,7 @@ def tag_check(nzb_name, config):
     Sonarr / Radarr. TV downloads are checked in Sonarr and movies in Radarr
     only when that check is on and the app is set up; otherwise downloads of
     that kind are processed (v0.10.0: with a check off, every download was
-    skipped)."""
+    skipped). Returns (process it, the series / movie found or None)."""
     tags = [t.lower() for t in config.get("tags", ["convert"])]
     sonarr_url = config.get("sonarr_url", "")
     sonarr_key = config.get("sonarr_api_key", "")
@@ -437,7 +452,7 @@ def tag_check(nzb_name, config):
     looks_like_tv = bool(re.search(r"[Ss]\d{1,2}[Ee]\d{1,2}|[Ss]\d{1,2}\.", nzb_name))
     if (looks_like_tv and not tv_checked) or (not looks_like_tv and not movie_checked):
         log("No Sonarr / Radarr tag check for this download — processing")
-        return True
+        return True, None
 
     found_anywhere = False
     if looks_like_tv:
@@ -445,25 +460,34 @@ def tag_check(nzb_name, config):
         if series:
             found_anywhere = True
             log(f"Found series in Sonarr: {series.get('title', '?')}")
-            if media_has_any_tag(series, tags, get_sonarr_tags(sonarr_url, sonarr_key)):
+            all_tags = get_sonarr_tags(sonarr_url, sonarr_key)
+            if media_has_any_tag(series, tags, all_tags):
                 log("Series has matching tag — proceeding")
-                return True
+                return True, found_item("sonarr", series, all_tags)
             log(f"Series does not have any of {tags} — skipping")
-            return False
+            return False, None
 
     # Radarr — movie-like NZBs, or TV-like ones Sonarr didn't know
     if movie_checked and (not looks_like_tv or not found_anywhere):
         movie = find_movie_in_radarr(nzb_name, radarr_url, radarr_key)
         if movie:
             log(f"Found movie in Radarr: {movie.get('title', '?')}")
-            if media_has_any_tag(movie, tags, get_radarr_tags(radarr_url, radarr_key)):
+            all_tags = get_radarr_tags(radarr_url, radarr_key)
+            if media_has_any_tag(movie, tags, all_tags):
                 log("Movie has matching tag — proceeding")
-                return True
+                return True, found_item("radarr", movie, all_tags)
             log(f"Movie does not have any of {tags} — skipping")
-            return False
+            return False, None
 
     log("Not found in Sonarr or Radarr — skipping")
-    return False
+    return False, None
+
+
+def found_item(service, media, all_tags):
+    """The series / movie found, for Shrinkerr's rules: the download is still
+    in NZBGet's folder, so rules match its tags and folder in Sonarr / Radarr."""
+    return {"service": service, "path": media.get("path", ""),
+            "tags": [all_tags[t] for t in media.get("tags") or [] if t in all_tags]}
 
 
 def media_has_any_tag(media, tag_names, all_tags):
@@ -523,6 +547,7 @@ def main():
         sys.exit(POSTPROCESS_NONE)
 
     # 2. Fetch config from Shrinkerr API
+    log_key_source()
     config = fetch_config()
     if not config:
         error("Failed to fetch config from Shrinkerr — check URL and API key")
@@ -540,7 +565,8 @@ def main():
     log(f"Category: {CATEGORY}")
 
     # 4. Check Sonarr/Radarr tags
-    if not tag_check(NZB_NAME, config):
+    proceed, item = tag_check(NZB_NAME, config)
+    if not proceed:
         sys.exit(POSTPROCESS_NONE)
 
     # 5. Find media files
@@ -560,7 +586,7 @@ def main():
 
     # 7. Queue in Shrinkerr
     priority = config.get("priority", 1)
-    added = queue_files(shrinkerr_files, priority, category=CATEGORY)
+    added = queue_files(shrinkerr_files, priority, category=CATEGORY, item=item)
     if added == 0:
         log("No files queued (may already be optimized or Shrinkerr unreachable)")
         sys.exit(POSTPROCESS_NONE)

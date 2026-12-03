@@ -1414,6 +1414,14 @@ async def queue_health_checks(payload: HealthCheckRequest):
 
 import os as _os
 
+class ArrItem(BaseModel):
+    """The series / movie a download client's script matched the download
+    to in Sonarr / Radarr: its folder there and its tags."""
+    service: Literal["sonarr", "radarr"]
+    path: str = ""
+    tags: list[str] = []
+
+
 class AddByPathRequest(BaseModel):
     file_paths: list[str]
     priority: int = 1
@@ -1421,6 +1429,7 @@ class AddByPathRequest(BaseModel):
     skip_arr_rescan: bool = False
     insert_next: bool = False
     nzbget_category: str | None = None
+    arr_item: ArrItem | None = None
 
 
 class ResetHealthRequest(BaseModel):
@@ -1515,11 +1524,19 @@ async def add_jobs_by_path(payload: AddByPathRequest):
     Scanner, then queued as Add to Queue would queue them (v0.10.0)."""
     if _queue is None:
         raise ApiError(status_code=503, detail="Queue not initialized", code="queue.notInitialized")
+    context = {"nzbget_category": payload.nzbget_category} if payload.nzbget_category else {}
+    if payload.arr_item:
+        # The download is still in the client's folder, not the show's:
+        # rules match its Sonarr / Radarr tags and media directory by the
+        # series / movie the script found (v0.10.0).
+        from backend.arr import library_context
+        context.update(await library_context(payload.arr_item.service, payload.arr_item.path,
+                                              payload.arr_item.tags))
     added, errors = await queue_files_by_path(
         payload.file_paths,
         BulkQueueFromScanRequest(priority=payload.priority, force_reencode=payload.force_reencode),
         insert_next=payload.insert_next,
-        rule_context={"nzbget_category": payload.nzbget_category} if payload.nzbget_category else None,
+        rule_context=context or None,
     )
     return {"added": added, "errors": errors}
 

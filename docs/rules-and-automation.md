@@ -48,6 +48,8 @@ select files, plus an action with optional encoder overrides.
 - **Plex label / collection / genre / library** — requires Plex connected
 - **Jellyfin / Emby tag**, **Emby watched** — requires the corresponding integration
 - **Sonarr / Radarr tag** — the tag on the file's series / movie; requires the corresponding integration
+  (a download the NZBGet / SABnzbd script queues is still in the client's folder: this and **Media
+  directory** use the series / movie the script found in Sonarr / Radarr, its tags and its folder)
 - **Watched** (Plex) / **Jellyfin watched**
 - **Saved view** — the files a Scanner view lists (Scanner → Views)
 - **Download category** — the NZBGet / SABnzbd category, for downloads queued by their scripts
@@ -337,6 +339,16 @@ registered in Shrinkerr.
 4. If the file **is** there, just add the parent folder as a media
    directory (Type=Other, Scan=off) and run the script for that download
    again.
+
+**`HTTP 401`** and **`Shrinkerr unreachable`** in NZBGet/SABnzbd logs.
+
+Shrinkerr refused the script's API key. Shrinkerr's log says why, in an
+`[AUTH] Refused GET /api/settings/nzbget-config` line: no key was sent, or
+another one. The script's log says which key it sent (`Shrinkerr API key:`,
+with its last four characters). Scripts downloaded before 0.10.0 never sent
+the key built into them: download the script again. Otherwise copy the key
+from Settings → System → Authentication into NZBGet → Settings → Shrinkerr →
+ShrinkerrApiKey (it overrides the one built in), Save and reload NZBGet.
 
 **`File not found: ...`** or **`Probe failed: ...`** in NZBGet/SABnzbd
 logs, or a job that failed with **`Source file no longer exists`** or

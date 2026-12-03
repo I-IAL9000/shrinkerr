@@ -364,6 +364,14 @@ async def arr_tags_for_paths(file_paths: list[str]) -> dict[str, set[str]]:
     return tags
 
 
+async def library_context(service: str, arr_path: str, tags: list[str]) -> dict:
+    """Rules' context for a download a script matched to a series / movie:
+    its tags (lower-cased) and its folder as Shrinkerr sees it."""
+    mapping = (await _get_arr_settings()).get(f"{service}_path_mapping", "")
+    return {"arr_tags": sorted({t.lower() for t in tags if t}),
+            "library_folder": _from_arr_path(arr_path, mapping) if arr_path else ""}
+
+
 async def warm_rule_tags() -> None:
     """Fetch the lists at start-up when a rule matches on Sonarr/Radarr tags,
     so the first estimate doesn't wait for them (v0.10.0)."""

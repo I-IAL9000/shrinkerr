@@ -544,7 +544,9 @@ def _get_auth_settings_sync() -> dict | None:
             db.close()
         _auth_cache["settings"] = {
             "auth_enabled": settings.get("auth_enabled", "false") == "true",
-            "api_key": settings.get("api_key", ""),
+            # A stored space or line break around the key matched no request:
+            # HTTP drops the spaces around a header's value.
+            "api_key": (settings.get("api_key") or "").strip(),
             "auth_username": settings.get("auth_username", ""),
             "auth_password_hash": settings.get("auth_password_hash", ""),
             "session_secret": settings.get("session_secret", ""),
@@ -862,7 +864,27 @@ async def api_key_auth(request: Request, call_next):
         return JSONResponse(status_code=503, content={
             "detail": "This endpoint requires an API key. Set one in Settings → System → Authentication.",
         })
+    if any(path.startswith(p) for p in _AUTH_ALWAYS_REQUIRED_PREFIXES):
+        _log_refused(request, path, supplied_key or basic or "", len(configured_api_key))
     return JSONResponse(status_code=401, content={"detail": "Authentication required"})
+
+
+# Refused key-only requests, logged once a minute each (address, path, why).
+_refused_logged: dict[tuple, float] = {}
+
+
+def _log_refused(request: Request, path: str, supplied_key: str, key_length: int) -> None:
+    """Why a download client's, webhook's or worker's request was refused:
+    NZBGet's script was turned away on every download with nothing in the
+    log but the 401 (v0.10.0). Never the key itself."""
+    address = getattr(request.client, "host", "?") if request.client else "?"
+    why = (f"the API key sent ({len(supplied_key)} characters; Shrinkerr's has {key_length}) isn't Shrinkerr's"
+           if supplied_key else "no API key was sent")
+    now = time.monotonic()
+    if now - _refused_logged.get((address, path, why), -60) < 60:
+        return
+    _refused_logged[(address, path, why)] = now
+    print(f"[AUTH] Refused {request.method} {path} from {address}: {why}", flush=True)
 
 
 # Auth check endpoint

@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Your settings stay as they were.** The new defaults (keep originals 7 days, reject encodes below VMAF 88, leave subtitles alone until languages are chosen, skip hardlinked files, content type detection) are for new installs; turn them on in Settings if you want them.
 - **Files scanned before 0.10 get their new details in the background**: width, aspect ratio, frame rate, 10-bit, interlaced and HDR are read a couple of files at a time after the update (opening a file reads it straight away), so the Picture and HDR filters fill in over several hours on a big library. The first full scan still takes longer: it reads every file once more, for the hardlink details too.
 - **Update remote workers to 0.10 as well**: older workers don't know the new per-job settings (a rule's originals policy, Fix for direct play, before / after frames, Dolby Vision).
-- **Download the NZBGet / SABnzbd script again** if you use one (Settings → Integrations): the old script skips every download whose Sonarr / Radarr tag check is turned off.
+- **Download the NZBGet / SABnzbd script again** if you use one (Settings → Integrations): a downloaded script never sent the API key built into it, so with your key set in NZBGet too every download was refused and left unconverted (SABnzbd: always); the old script also skips every download whose Sonarr / Radarr tag check is turned off.
 - **Dolby Vision profile 7 and 8 files can now be converted** (keeping their Dolby Vision) when HEVC is among the codecs you convert from; before, they were never converted.
 
 ### Added
@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo mode never hands out the API key, backups or download scripts; links in the in-app changelog only open http(s) addresses; scan progress and cancel files live in the data folder instead of fixed names in `/tmp`.
 
 ### Fixed
+- **NZBGet and SABnzbd downloads are converted again**: the downloaded script never sent the API key built into it (or the same one set in NZBGet), so Shrinkerr refused it and every download was imported unconverted. The script now says which key it sends, and Shrinkerr's log says why it refused a download client, webhook or worker (no key, or another one).
+- **Rules match downloads by their show**: a download the script queues is still in NZBGet's folder, so a rule's Sonarr / Radarr tag and Media directory conditions never matched it and it got your default settings. The script sends the series or movie it found in Sonarr / Radarr, and those conditions use its tags and folder.
 - **Posters keep loading as you scroll a long list**: every title scrolled past was fetched first, in order, so half way down the posters on screen waited behind all of them, and one failed request stopped the rest until you scrolled again. The poster view now fetches what's on screen first, gives up on a request after 30 seconds, and tries titles that didn't come back again 10 seconds later.
 - **A title's ⋯ menu leaves your selection alone**: ignoring (or rescanning, or queueing…) one title unticked every other title you'd picked. They stay ticked now, and a title you ignore, remove or trash from its menu is unticked.
 - **Select all, then Ignore, Rescan, Rename or a Sonarr / Radarr action** said nothing was selected, or did nothing: they act on every file the filter lists now (Ignore in one go, however many).

@@ -219,3 +219,28 @@ async def test_the_address_shrinkerr_sees(app, test_db):
         assert (await c.post("/api/auth/login", json={"username": "me", "password": "long enough"})).status_code == 200
         assert (await c.get("/api/auth/connection")).json() == {
             "address": "172.24.0.1", "proxied": False, "relayed": True, "local": False}
+
+
+@pytest.mark.asyncio
+async def test_a_refused_integration_request_says_why(app, test_db, capsys):
+    """NZBGet's script was refused (401) on every download, and nothing in
+    Shrinkerr's log said whether it sent no key or another one (Dec 2026)."""
+    key = "f" * 48
+    await _set(test_db, app, api_key=key, auth_method="forms")
+    async with _client(app, LOCAL) as c:
+        assert (await c.get("/api/settings/nzbget-config")).status_code == 401
+        assert (await c.get("/api/settings/nzbget-config", headers={"X-Api-Key": "0123abcd"})).status_code == 401
+    out = capsys.readouterr().out
+    assert "/api/settings/nzbget-config from 192.168.1.5: no API key was sent" in out
+    assert "/api/settings/nzbget-config from 192.168.1.5: the API key sent (8 characters; Shrinkerr's has 48) isn't Shrinkerr's" in out
+    assert key not in out and "0123abcd" not in out
+
+
+@pytest.mark.asyncio
+async def test_a_stored_key_with_a_space_around_it_still_works(app, test_db):
+    """A key stored with a space or line break around it matched nothing:
+    HTTP drops the spaces around a header's value, so no client could send it."""
+    await _set(test_db, app, api_key=" K1\n", auth_method="forms")
+    async with _client(app, REMOTE) as c:
+        assert (await c.get("/api/settings/nzbget-config", headers={"X-Api-Key": "K1"})).status_code == 200
+        assert (await c.get("/api/views", headers={"X-Api-Key": "K1"})).status_code == 200
