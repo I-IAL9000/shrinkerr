@@ -713,10 +713,10 @@ _AUTH_ALWAYS_REQUIRED_PREFIXES = (
 )
 
 # What the Settings page downloads or restores: never anonymous — the API
-# key, a password session, or a reverse proxy's sign-in (External). Their
-# plain download links can't send the key, so with External sign-in none of
-# them worked (v0.10.0). A local address that skips sign-in still can't:
-# these hold every stored secret.
+# key, a password session, a reverse proxy's sign-in (External) or a local
+# address that skips sign-in. Their plain download links can't send the key,
+# so without those last two none of them worked (v0.10.0). With no sign-in
+# set up, they still need the key: these hold every stored secret.
 _NEVER_ANONYMOUS_PREFIXES = (
     "/api/settings/backup/download",     # DB snapshot incl. every stored secret
     "/api/settings/backup/restore",      # replaces the DB — trivial takeover if open
@@ -801,8 +801,11 @@ async def api_key_auth(request: Request, call_next):
     never_anonymous = any(path.startswith(p) for p in _NEVER_ANONYMOUS_PREFIXES)
     if any(path.startswith(p) for p in _AUTH_ALWAYS_REQUIRED_PREFIXES):
         needs_auth = True
-    elif never_anonymous and auth_policy.bypass(auth_settings, request) == "external":
-        request.state.auth_method = "external"
+    elif never_anonymous and (bypass := auth_policy.bypass(auth_settings, request)):
+        # A reverse proxy's sign-in, or a local address that skips it: the
+        # same browser can show the API key itself (Settings → System), so
+        # refusing it only broke these links on the LAN (v0.10.0).
+        request.state.auth_method = bypass
         return await call_next(request)
     elif never_anonymous:
         needs_auth = True

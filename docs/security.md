@@ -86,10 +86,14 @@ the user; there's no multi-tenant model.
 - **Session signing uses a per-install secret** generated on first
   launch; sessions fail closed if the secret is ever missing.
 - **Integration endpoints** (`/api/webhooks/*`, the remote-worker
-  endpoints under `/api/nodes/`, backup download/restore, NZBGet/SABnzbd
-  config + scripts) always require the API key in `X-Api-Key` (webhooks
-  also take it as the Basic-auth password) or a password session — also
-  from local addresses and with External sign-in.
+  endpoints under `/api/nodes/`, the NZBGet/SABnzbd scripts' config)
+  always require the API key in `X-Api-Key` (webhooks also take it as the
+  Basic-auth password) — also from local addresses and with External
+  sign-in.
+- **Backup download/restore and the NZBGet/SABnzbd script downloads** are
+  never anonymous: the API key, a password session, External sign-in, or a
+  local address under "Not from local addresses" (which can show the API
+  key in Settings anyway). With no sign-in set up they need the API key.
 - **Remote worker nodes carry a per-node auth token** on top of the
   shared `X-Api-Key`. The server issues a fresh token on the node's
   first heartbeat, the worker persists it in `/app/data/worker_token`

@@ -136,7 +136,7 @@ async def test_not_for_local_addresses(app, test_db):
         assert (await c.get("/api/views")).status_code == 200
         assert (await c.get("/api/views", headers={"X-Forwarded-For": "8.8.4.4"})).status_code == 401
         # the integration endpoints still need the key
-        assert (await c.get("/api/settings/backup/download/x.db")).status_code in (401, 503)
+        assert (await c.get("/api/settings/nzbget-config")).status_code == 401
     async with _client(app, REMOTE) as c:
         assert (await c.get("/api/views")).status_code == 401
 
@@ -179,9 +179,10 @@ async def test_the_settings(app, test_db):
 async def test_settings_downloads_work_when_sign_in_trusts_the_request(app, test_db):
     """v0.10.0: the download-script and backup links can't send the API key,
     so with External sign-in they always failed. A reverse proxy's sign-in
-    counts now — but a local address that skips sign-in doesn't (they hold
-    every stored secret), nothing is ever anonymous, and the integration
-    endpoints still need the key."""
+    counts now, and so does a local address that skips sign-in: it was
+    refused, so "Download NZBGet Script" failed on the LAN, though the same
+    browser can show the API key itself (Dec 2026). Nothing is ever
+    anonymous, and the integration endpoints still need the key."""
     await _set(test_db, app, auth_method="external", api_key="K")
     async with _client(app, REMOTE) as c:
         assert (await c.get("/api/settings/nzbget-script")).status_code == 200
@@ -190,7 +191,13 @@ async def test_settings_downloads_work_when_sign_in_trusts_the_request(app, test
     await _set(test_db, app, auth_method="forms", auth_username="me", auth_password_hash="x",
                auth_required="local_disabled")
     async with _client(app, LOCAL) as c:
+        assert (await c.get("/api/settings/nzbget-script")).status_code == 200
+        assert (await c.get("/api/settings/sabnzbd-script")).status_code == 200
+        assert (await c.get("/api/settings/backup/download/x.zip")).status_code == 404  # let in: no such backup
+        assert (await c.get("/api/settings/nzbget-config")).status_code == 401
+    async with _client(app, REMOTE) as c:  # not local: signs in
         assert (await c.get("/api/settings/nzbget-script")).status_code == 401
+        assert (await c.get("/api/settings/backup/download/x.zip")).status_code == 401
     await _set(test_db, app, auth_method="", auth_enabled="false", api_key="", auth_username="",
                auth_password_hash="", auth_required="enabled")
     async with _client(app, LOCAL) as c:  # no sign-in set up at all: still never anonymous
@@ -226,6 +233,7 @@ async def test_a_refused_integration_request_says_why(app, test_db, capsys):
     """NZBGet's script was refused (401) on every download, and nothing in
     Shrinkerr's log said whether it sent no key or another one (Dec 2026)."""
     key = "f" * 48
+    app._refused_logged.clear()  # logged once a minute: earlier tests' refusals
     await _set(test_db, app, api_key=key, auth_method="forms")
     async with _client(app, LOCAL) as c:
         assert (await c.get("/api/settings/nzbget-config")).status_code == 401
