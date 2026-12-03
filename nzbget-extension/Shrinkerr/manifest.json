@@ -28,7 +28,7 @@
       "name": "ShrinkerrApiKey",
       "displayName": "Shrinkerr API Key",
       "value": "",
-      "description": ["API key for Shrinkerr (leave empty if no auth)"],
+      "description": ["API key for Shrinkerr. Empty uses the one built into the script."],
       "select": []
     },
     {
@@ -80,9 +80,9 @@
   "commands": [
     {
       "name": "ConnectionTest",
-      "action": "Send Test",
+      "action": "Test Connection",
       "displayName": "Test Connection",
-      "description": ["Tests connection to Shrinkerr and Sonarr"]
+      "description": ["Checks the URL and API key, and the Sonarr / Radarr Shrinkerr checks tags in."]
     }
   ],
   "taskTime": ""

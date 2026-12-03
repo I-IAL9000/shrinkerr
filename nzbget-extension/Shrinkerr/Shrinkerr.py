@@ -17,8 +17,11 @@
 # Shrinkerr server URL.
 #ShrinkerrUrl=__SHRINKERR_URL__
 
-# Shrinkerr API key. Leave empty if authentication is disabled.
+# Shrinkerr API key. Empty uses the one built into this script.
 #ShrinkerrApiKey=__SHRINKERR_API_KEY__
+
+# Checks the URL and API key, and the Sonarr / Radarr Shrinkerr checks tags in.
+#ConnectionTest@Test Connection
 
 ### NZBGET POST-PROCESSING SCRIPT                                          ###
 ##############################################################################
@@ -46,15 +49,27 @@ DOWNLOAD_DIR = os.environ.get("NZBPP_DIRECTORY", "")
 NZB_NAME = os.environ.get("NZBPP_NZBNAME", "")
 CATEGORY = os.environ.get("NZBPP_CATEGORY", "")
 TOTAL_STATUS = os.environ.get("NZBPP_TOTALSTATUS", "")
+# A button in NZBGet → Settings → Shrinkerr (no download then).
+COMMAND = os.environ.get("NZBCP_COMMAND", "")
 
-SHRINKERR_URL = os.environ.get("NZBPO_SHRINKERRURL", "__SHRINKERR_URL__").rstrip("/")
-# The key set in NZBGet → Settings → Shrinkerr (passed even when empty), else
-# the one Shrinkerr built into this copy. The placeholder is spelled in two
-# parts below: the download replaces every whole one, and the "no key" check
-# then read 'key != <the key>', so the right key was never sent (v0.9.163).
-KEY_SET = os.environ.get("NZBPO_SHRINKERRAPIKEY", "").strip()
-KEY_BUILT_IN = "__SHRINKERR_API_KEY__"
-SHRINKERR_KEY = KEY_SET or (KEY_BUILT_IN if KEY_BUILT_IN != "__SHRINKERR_" + "API_KEY__" else "")
+
+def setting(env, built_in, placeholder):
+    """The value set in NZBGet → Settings → Shrinkerr (passed even when
+    empty), else the one Shrinkerr built into this copy. The placeholders are
+    spelled in two parts below: the download replaces every whole one, and
+    the "no key" check then read 'key != <the key>', so the right key was
+    never sent (v0.9.163). A placeholder saved in NZBGet (the script from the
+    repository, installed without a manifest) counts as not set."""
+    value = os.environ.get(env, "").strip()
+    if value == placeholder:
+        value = ""
+    return value, (built_in if built_in != placeholder else "")
+
+
+URL_SET, URL_BUILT_IN = setting("NZBPO_SHRINKERRURL", "__SHRINKERR_URL__", "__SHRINKERR_" + "URL__")
+SHRINKERR_URL = (URL_SET or URL_BUILT_IN).rstrip("/")
+KEY_SET, KEY_BUILT_IN = setting("NZBPO_SHRINKERRAPIKEY", "__SHRINKERR_API_KEY__", "__SHRINKERR_" + "API_KEY__")
+SHRINKERR_KEY = KEY_SET or KEY_BUILT_IN
 
 # ---------------------------------------------------------------------------
 # Video file extensions we consider "media"
@@ -112,6 +127,63 @@ def log_key_source():
         log(f"Shrinkerr API key: the one built into this script (ends {SHRINKERR_KEY[-4:]})")
     else:
         log("Shrinkerr API key: none — no API key is set in NZBGet → Settings → Shrinkerr or built into this script")
+
+
+def check(url, headers):
+    """GET url: (its JSON, None), or (None, the HTTP status or the error)."""
+    try:
+        with urlopen(Request(url, headers=headers), timeout=15) as resp:
+            return json.loads(resp.read().decode("utf-8")), None
+    except HTTPError as e:
+        return None, e.code
+    except URLError as e:
+        return None, e.reason
+    except Exception as e:
+        return None, e
+
+
+def why(problem):
+    return f"HTTP {problem}" if isinstance(problem, int) else str(problem)
+
+
+def connection_test():
+    """NZBGet → Settings → Shrinkerr → Test Connection: whether this reaches
+    Shrinkerr with its API key, and the Sonarr / Radarr it checks tags in."""
+    if not SHRINKERR_URL:
+        error("No Shrinkerr URL: set it in NZBGet → Settings → Shrinkerr, or download this script again "
+              "from Shrinkerr (Settings → Integrations → NZBGet / SABnzbd)")
+        return False
+    log(f"Shrinkerr URL: {SHRINKERR_URL}")
+    log_key_source()
+    config, problem = check(f"{SHRINKERR_URL}/api/settings/nzbget-config", shrinkerr_headers())
+    if problem == 401:
+        error("Shrinkerr turned the API key away (HTTP 401): use the one in Shrinkerr → Settings → System → "
+              "Authentication, or leave the key empty here to use the one built into this script")
+        return False
+    if not isinstance(config, dict):
+        error(f"Can't reach Shrinkerr at {SHRINKERR_URL}: {why(problem) if problem else 'not Shrinkerr'}")
+        return False
+    log("Shrinkerr: connected, API key accepted")
+
+    ok = True
+    for name, app in (("Sonarr", "sonarr"), ("Radarr", "radarr")):
+        url = (config.get(f"{app}_url") or "").rstrip("/")
+        if not url:
+            log(f"{name}: not set up in Shrinkerr")
+            continue
+        if not config.get(f"check_{app}_tags", True):
+            log(f"{name}: tag check off in Shrinkerr — not used")
+            continue
+        status, problem = check(f"{url}/api/v3/system/status", {"X-Api-Key": config.get(f"{app}_api_key", "")})
+        if problem == 401:
+            error(f"{name} turned its API key away (HTTP 401): check {name}'s API key in Shrinkerr's settings")
+            ok = False
+        elif not isinstance(status, dict):
+            error(f"{name}: can't reach {url} from NZBGet ({why(problem) if problem else 'not ' + name})")
+            ok = False
+        else:
+            log(f"{name}: connected (version {status.get('version', '?')})")
+    return ok
 
 
 # ---------------------------------------------------------------------------
@@ -476,6 +548,13 @@ def translate_paths(file_paths, path_mappings):
 # Main
 # ---------------------------------------------------------------------------
 def main():
+    # A button in NZBGet's settings: 93 is success, 94 failure, as for downloads.
+    if COMMAND:
+        if COMMAND != "ConnectionTest":
+            error(f"Unknown command: {COMMAND}")
+            sys.exit(POSTPROCESS_ERROR)
+        sys.exit(POSTPROCESS_SUCCESS if connection_test() else POSTPROCESS_ERROR)
+
     # 1. Validate NZBGet environment
     if not DOWNLOAD_DIR:
         error("Not running as NZBGet post-processing script")

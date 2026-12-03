@@ -169,9 +169,18 @@ You need a mapping when:
 4. NZBGet → Settings → Extension Scripts, enable `Shrinkerr` and Save.
 5. Reload scripts (Settings page footer) or restart NZBGet.
 6. The script's URL and API key are baked in at download time — no
-   extra config inside NZBGet.
+   extra config inside NZBGet. NZBGet → Settings → Shrinkerr shows them;
+   **Test Connection** there checks them, and the Sonarr / Radarr Shrinkerr
+   checks tags in, without waiting for a download.
 7. In Sonarr/Radarr, tag any series/movies you want auto-queued with
    the tag you configured in step 2.
+
+The download is a single file: NZBGet reads its settings and the Test
+Connection button from the top of the script, so it needs no
+`manifest.json`. A copy of the repository's `nzbget-extension/Shrinkerr`
+folder has one, and NZBGet then shows the manifest's settings instead
+(`http://localhost:6680` and no key): set the URL, and leave the key empty
+to use the one built into the script.
 
 ### SABnzbd script installation
 
