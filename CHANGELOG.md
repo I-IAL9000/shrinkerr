@@ -224,6 +224,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **NZBGet and SABnzbd downloads are converted again**: the script from Settings → Download NZBGet Script / Download SABnzbd Script never sent the API key built into it (nor the same key set in NZBGet), so Shrinkerr refused every download and it was imported unconverted. After updating, download the script again and replace your copy.
 - Shrinkerr's log now says why it refused a download client, webhook or worker node (no API key sent, or a different one), never the key itself.
 - An API key saved with a space or line break around it no longer turns every request away.
+- **NZBGet's Test Connection works**: the button in NZBGet → Settings → Shrinkerr always failed with "Not running as NZBGet post-processing script". It now checks the Shrinkerr URL and API key and the Sonarr / Radarr Shrinkerr checks tags in, and the downloaded script (one file, no manifest) has the button too. An empty URL there uses the one built into the script, as an empty key does.
 
 ## [0.9.162] — 2026-11-04
 
