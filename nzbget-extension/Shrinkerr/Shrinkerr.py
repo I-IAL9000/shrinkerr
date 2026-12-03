@@ -48,7 +48,13 @@ CATEGORY = os.environ.get("NZBPP_CATEGORY", "")
 TOTAL_STATUS = os.environ.get("NZBPP_TOTALSTATUS", "")
 
 SHRINKERR_URL = os.environ.get("NZBPO_SHRINKERRURL", "__SHRINKERR_URL__").rstrip("/")
-SHRINKERR_KEY = os.environ.get("NZBPO_SHRINKERRAPIKEY", "__SHRINKERR_API_KEY__")
+# The key set in NZBGet → Settings → Shrinkerr (passed even when empty), else
+# the one Shrinkerr built into this copy. The placeholder is spelled in two
+# parts below: the download replaces every whole one, and the "no key" check
+# then read 'key != <the key>', so the right key was never sent (v0.9.163).
+KEY_SET = os.environ.get("NZBPO_SHRINKERRAPIKEY", "").strip()
+KEY_BUILT_IN = "__SHRINKERR_API_KEY__"
+SHRINKERR_KEY = KEY_SET or (KEY_BUILT_IN if KEY_BUILT_IN != "__SHRINKERR_" + "API_KEY__" else "")
 
 # ---------------------------------------------------------------------------
 # Video file extensions we consider "media"
@@ -95,10 +101,17 @@ def api_request(url, method="GET", data=None, headers=None):
 
 def shrinkerr_headers():
     """Return headers dict with the Shrinkerr API key (if configured)."""
-    h = {}
-    if SHRINKERR_KEY and SHRINKERR_KEY != "__SHRINKERR_API_KEY__":
-        h["X-Api-Key"] = SHRINKERR_KEY
-    return h
+    return {"X-Api-Key": SHRINKERR_KEY} if SHRINKERR_KEY else {}
+
+
+def log_key_source():
+    """Which Shrinkerr API key this sends (its last four characters)."""
+    if KEY_SET:
+        log(f"Shrinkerr API key: the one set in NZBGet → Settings → Shrinkerr (ends {KEY_SET[-4:]})")
+    elif SHRINKERR_KEY:
+        log(f"Shrinkerr API key: the one built into this script (ends {SHRINKERR_KEY[-4:]})")
+    else:
+        log("Shrinkerr API key: none — no API key is set in NZBGet → Settings → Shrinkerr or built into this script")
 
 
 # ---------------------------------------------------------------------------
@@ -473,6 +486,7 @@ def main():
         sys.exit(POSTPROCESS_NONE)
 
     # 2. Fetch config from Shrinkerr API
+    log_key_source()
     config = fetch_config()
     if not config:
         error("Failed to fetch config from Shrinkerr — check URL and API key")
