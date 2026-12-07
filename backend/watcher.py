@@ -1208,6 +1208,50 @@ class FileWatcher:
         print(f"[WATCHER] External subs updated for {len(changes)} title(s)", flush=True)
         return len(changes)
 
+    async def _clear_downloads(self) -> int:
+        """Rows in the Scan-off media folders: the download folders the NZBGet
+        / SABnzbd scripts queue from (add-by-path stores a file for its job).
+        Not walked, so nothing else saw a download leave: Sonarr / Radarr
+        moved it into the library, where it's listed, and its row stayed
+        listed too, a card per release folder (Dec 2026). Hidden, and deleted
+        once the file is gone unless a job still waits for it or converts
+        it. A download folder that isn't mounted loses only rows nothing
+        needs. Returns the rows deleted."""
+        import json
+        from backend.database import prefix_clause
+        from backend.routes.scan import recount_duplicates
+        db = await aiosqlite.connect(self.db_path)
+        try:
+            under_sql, under_params = prefix_clause(await scan_off_dirs(db))
+            async with db.execute(f"SELECT file_path, removed_from_list FROM scan_results WHERE {under_sql}",
+                                  under_params) as cur:
+                rows = await cur.fetchall()
+            if not rows:
+                return 0
+            gone = await asyncio.to_thread(lambda: [p for p, _ in rows if not os.path.lexists(p)])
+            listed = [p for p, removed in rows if not removed]
+            cur = await db.execute(
+                "DELETE FROM scan_results WHERE file_path IN (SELECT value FROM json_each(?)) "
+                "AND file_path NOT IN (SELECT file_path FROM jobs WHERE status IN ('pending', 'running'))",
+                (json.dumps(gone),))
+            deleted = cur.rowcount or 0
+            await db.execute("UPDATE scan_results SET removed_from_list = 1 "
+                             "WHERE file_path IN (SELECT value FROM json_each(?))", (json.dumps(listed),))
+            await recount_duplicates(db, gone + listed)
+            await db.commit()
+        finally:
+            await db.close()
+        if deleted or listed:
+            print(f"[WATCHER] Download folders: {deleted} row(s) of files no longer there deleted, "
+                  f"{len(listed)} taken out of the Scanner", flush=True)
+        if listed:  # the Scanner's list changed
+            try:
+                from backend.websocket import ws_manager
+                await ws_manager.send_scan_results_changed(added=0, removed=len(listed))
+            except Exception as exc:
+                print(f"[WATCHER] WS broadcast failed (non-fatal): {exc}", flush=True)
+        return deleted
+
     async def check_once(self) -> dict:
         """Run a single check cycle. Only monitors directories that have been scanned."""
         # v0.6.5: one-shot re-probe of existing disc rows so they pick up
@@ -1226,6 +1270,7 @@ class FileWatcher:
         # stale corrupt markers (probe_status / health_errors_json)
         # alongside the language metadata. Idempotent.
         await self._backfill_disc_languages_v078()
+        await self._clear_downloads()
         scanned_dirs = await self._get_scanned_dirs()
         if not scanned_dirs:
             return {"checked": 0, "new": 0, "removed": 0}
@@ -1572,6 +1617,17 @@ class FileWatcher:
                 except Exception as exc:
                     print(f"[WATCHER] Error during check: {exc}", flush=True)
             await asyncio.sleep(self.interval)
+
+
+async def scan_off_dirs(db) -> list[str]:
+    """The media folders with Scan off, each ending in "/" (also as it
+    resolves: add-by-path stores the resolved path) — download folders the
+    NZBGet / SABnzbd scripts queue from. Their rows aren't listed."""
+    from backend.media_paths import _resolve
+    async with db.execute("SELECT path FROM media_dirs WHERE auto_scan = 0") as cur:
+        paths = [r[0] for r in await cur.fetchall()]
+    resolved = await asyncio.to_thread(lambda: [_resolve(d) for d in paths])  # off the loop: a stalled share
+    return sorted({p.rstrip("/") + "/" for p in paths + resolved})
 
 
 async def scan_settings(db_path: str) -> tuple[list, int]:

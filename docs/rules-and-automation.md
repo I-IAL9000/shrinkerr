@@ -247,7 +247,7 @@ For each download directory:
 | Setting | Value | Why |
 |---|---|---|
 | Type | **Other** | Stops Shrinkerr from asking TMDB to identify each release-name folder. |
-| Scan | **off** (uncheck) | The webhook is still allowed to register files inside this directory, but the periodic file-tree scanner skips it — so your Scanner page isn't littered with `Foo.S01E01.1080p.WEB-DL.x264-GRP/` temp folders that exist for thirty seconds at a time. |
+| Scan | **off** (uncheck) | The webhook is still allowed to register files inside this directory, but the periodic file-tree scanner skips it, and the files the script queues from it stay out of the Scanner (the Queue shows them) — so your Scanner page isn't littered with `Foo.S01E01.1080p.WEB-DL.x264-GRP/` temp folders that exist for thirty seconds at a time. Once Sonarr / Radarr moves a file into your library, the Scanner lists it there. |
 
 The `Scan: off` flag (added in v0.3.49) is what makes "register the file
 when NZBGet calls us" work without "also crawl this directory looking

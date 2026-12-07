@@ -881,7 +881,7 @@ async def queue_files_by_path(raw_paths: list[str], payload: BulkQueueFromScanRe
     from backend.media_paths import load_media_dirs, is_in_any, _resolve
     from backend.routes.scan import _write_batch
     from backend.scanner import probe_file
-    from backend.watcher import scan_settings, scanned_from_probe
+    from backend.watcher import scan_off_dirs, scan_settings, scanned_from_probe
 
     # Only paths inside the media directories: these endpoints are reachable
     # from download-client scripts, and would otherwise run ffprobe on any
@@ -914,6 +914,22 @@ async def queue_files_by_path(raw_paths: list[str], payload: BulkQueueFromScanRe
     for job in jobs:
         job["insert_next"] = insert_next
     added = sum(1 for jid in await _queue.add_jobs_bulk(jobs) if jid)
+    # A download in a Scan-off folder (the client's) isn't listed: Sonarr /
+    # Radarr moves it into the library, where it's listed (Dec 2026). Not
+    # worth failing the request over (its jobs are queued; the script would
+    # let Sonarr import mid-conversion): the watcher hides it next cycle.
+    try:
+        db = await connect_db()
+        try:
+            off = await scan_off_dirs(db)
+            await db.execute("UPDATE scan_results SET removed_from_list = 1 "
+                             "WHERE file_path IN (SELECT value FROM json_each(?))",
+                             (json.dumps([p for p in paths if p.startswith(tuple(off))]),))
+            await db.commit()
+        finally:
+            await db.close()
+    except Exception as exc:
+        print(f"[{source}] Couldn't take the downloads out of the Scanner: {exc}", flush=True)
     print(f"[{source}] Queued {added} of {len(paths)} file(s) by path "
           f"(priority={payload.priority}, insert_next={insert_next})", flush=True)
     if added > 0 and _worker is not None and _worker.start_if_idle():
