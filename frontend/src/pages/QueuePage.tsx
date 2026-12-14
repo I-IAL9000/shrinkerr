@@ -865,9 +865,11 @@ export default function QueuePage() {
                 onClick={async () => {
                   let retried = 0;
                   let refused = 0;
-                  for (const job of tabJobs) {
+                  // Every failed job, not just the rows scrolled into the page
+                  // (100 at a time): 711 stayed failed (Dec 2026).
+                  for (const id of await getJobIds("failed", appliedSearch)) {
                     // One job the server won't retry mustn't stop the rest.
-                    try { await retryJob(job.id); retried++; } catch { refused++; }
+                    try { await retryJob(id); retried++; } catch { refused++; }
                   }
                   load();
                   toast(t("queue:toasts.retrying", { count: retried }), "success");
@@ -878,7 +880,9 @@ export default function QueuePage() {
               </button>
               <button className="btn btn-xs btn-danger btn-secondary"
                 onClick={async () => {
-                  const paths = tabJobs.map(j => j.file_path).filter(Boolean);
+                  // Every failed job's file, not just the loaded rows (Dec 2026).
+                  const all = parseJobs(await getJobs("failed", 0, 0, appliedSearch));
+                  const paths = [...new Set(all.map(j => j.file_path).filter(Boolean))];
                   if (!paths.length) { toast(t("queue:toasts.noFilePaths"), "error"); return; }
                   if (!await confirm({
                     message: t("queue:confirm.rerequest", { count: paths.length }),
