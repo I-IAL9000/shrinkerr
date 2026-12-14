@@ -398,6 +398,9 @@ async def request_job(req: RequestJobBody, request: Request):
         return {"job": None}
 
     job = dict(job)
+    from backend.disk_reserve import wait_for_space
+    if await wait_for_space(job):  # its share would keep too little free (Dec 2026); the node polls again
+        return {"job": None}
 
     # Assign this job to the node
     assigned = await nm.assign_job_to_node(req.node_id, job)

@@ -29,7 +29,7 @@ tokens, and the Discord, webhook, ntfy and Apprise URLs.
 |---|---|
 | Queue complete | The queue has run out of work |
 | Job failed | A conversion or cleanup failed |
-| Disk space low | A media folder's free space falls below the disk threshold (GB) set here |
+| Disk space low | A media folder's free space falls below **Keep free on each share** (GB), set here |
 | VMAF rejected | A conversion scored below your minimum VMAF and was discarded (the original kept) |
 | Worker offline | A remote worker stopped answering — once per outage |
 | Weekly summary | Once a week: files converted, space saved, failures, what's waiting, and the total saved |
@@ -37,6 +37,14 @@ tokens, and the Discord, webhook, ntfy and Apprise URLs.
 Turn each one on or off above the channel list. Failures, low disk
 space, rejections and offline workers are sent as urgent where the
 channel has priorities (ntfy, Gotify).
+
+**Keep free on each share** is also the space the queue leaves free: a
+job starts only if its share keeps this much after it, and the other jobs
+running there, have written their new file. Otherwise it waits ("waits
+until" on its card) and is checked again every 15 minutes, while jobs on
+other shares go on. A NAS recycle bin or snapshots can keep the deleted
+originals, so a conversion doesn't always free space; a share that fills
+up completely can take other apps, and its mount, down with it.
 
 ## Monitoring instead
 

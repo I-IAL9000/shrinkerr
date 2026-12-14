@@ -220,7 +220,7 @@
       "health_check": "Health check"
     },
     "waitingUntil": "waits until {{time}}",
-    "waitingHelp": "Imported just now: it waits so Bazarr can add subtitles first (Settings → Automation).",
+    "waitingHelp": "Imported just now, it waits so Bazarr can add subtitles first (Settings → Automation); or its share is low on space and it waits for room (Settings → Notifications → Keep free on each share).",
     "frames": {
       "show": "Compare before / after",
       "loading": "Loading frames…",

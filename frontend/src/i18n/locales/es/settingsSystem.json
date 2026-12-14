@@ -150,7 +150,9 @@
       "nodeOffline": "Worker desconectado",
       "weeklyDigest": "Resumen semanal"
     },
-    "diskThreshold": "Umbral de disco (GB)",
+    "diskThreshold": "Mantener libre en cada carpeta compartida (GB)",
+    "diskThresholdSummary": "Los trabajos esperan en vez de empezar cuando una carpeta compartida quedaría por debajo de esto, y Poco espacio en disco te avisa.",
+    "diskThresholdHelp": "Un trabajo solo empieza si a su carpeta compartida le queda todavía este espacio libre después de que él, y los demás trabajos en curso allí, hayan escrito su nuevo archivo. Si no, espera y se vuelve a comprobar cada 15 minutos, mientras siguen los trabajos de otras carpetas compartidas. La papelera de reciclaje o las instantáneas de un NAS pueden conservar los originales borrados, así que una conversión no siempre libera espacio: mantén esto muy por encima de tus archivos más grandes. Una carpeta compartida que se llena del todo puede hacer caer otras aplicaciones, y el montaje de la carpeta, con ella.",
     "webhookUrl": "URL del webhook",
     "botToken": "Token del bot",
     "chatId": "ID del chat",

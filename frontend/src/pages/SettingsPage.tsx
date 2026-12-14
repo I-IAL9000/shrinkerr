@@ -4878,6 +4878,10 @@ export default function SettingsPage({ themePref, onThemeChange }: { themePref: 
                       value={encoding?.disk_space_threshold_gb || "50"}
                       onChange={e => setEncoding({ ...encoding, disk_space_threshold_gb: e.target.value })} />
                   </div>
+                  {/* Dec 2026: also the space the queue keeps free on each share */}
+                  <SettingHelp style={{ flexBasis: "100%", marginTop: -12 }} summary={t("settingsSystem:notifications.diskThresholdSummary")}>
+                    {t("settingsSystem:notifications.diskThresholdHelp")}
+                  </SettingHelp>
                 </div>
 
                 {/* Provider configs */}

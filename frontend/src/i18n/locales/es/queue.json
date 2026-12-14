@@ -245,7 +245,7 @@
       "health_check": "Comprobación de estado"
     },
     "waitingUntil": "espera hasta las {{time}}",
-    "waitingHelp": "Recién importado: espera para que Bazarr añada antes los subtítulos (Ajustes → Automatización).",
+    "waitingHelp": "Recién importado, espera para que Bazarr añada antes los subtítulos (Ajustes → Automatización); o a su carpeta compartida le queda poco espacio y espera a que haya sitio (Ajustes → Notificaciones → Mantener libre en cada carpeta compartida).",
     "frames": {
       "show": "Comparar antes / después",
       "loading": "Cargando fotogramas…",

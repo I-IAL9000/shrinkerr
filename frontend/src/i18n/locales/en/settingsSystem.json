@@ -148,7 +148,9 @@
       "nodeOffline": "Worker offline",
       "weeklyDigest": "Weekly summary"
     },
-    "diskThreshold": "Disk threshold (GB)",
+    "diskThreshold": "Keep free on each share (GB)",
+    "diskThresholdSummary": "Jobs wait instead of starting when a share would drop below this, and Disk space low tells you.",
+    "diskThresholdHelp": "A job starts only if its share still has this much free after it, and the other jobs running there, have written their new file. Otherwise it waits and is checked again every 15 minutes, while jobs on other shares go on. A NAS recycle bin or snapshots can keep the deleted originals, so a conversion doesn't always free space: keep this well above your largest files. A share that fills up completely can take other apps, and the share's mount, down with it.",
     "webhookUrl": "Webhook URL",
     "botToken": "Bot Token",
     "chatId": "Chat ID",

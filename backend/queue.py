@@ -2271,13 +2271,7 @@ class QueueWorker:
 
             # Try to pick the next job (excluding already-running ones)
             try:
-                running_ids = list(self._active_tasks.keys())
-                job = await self.queue.get_next_job(
-                    exclude_ids=running_ids,
-                    affinity=local_settings.get("job_affinity", "any"),
-                    capabilities=local_settings.get("capabilities", []),
-                    translate=local_settings.get("translate_encoder", True),
-                )
+                job = await self._next_job(local_settings)
             except Exception as exc:
                 print(f"[WORKER] Failed to get next job (DB may be busy): {exc}", flush=True)
                 await asyncio.sleep(2)
@@ -2303,6 +2297,24 @@ class QueueWorker:
 
             # Small stagger between spawns so workers don't all probe/start at the same instant
             await asyncio.sleep(0.5)
+
+    async def _next_job(self, local_settings: dict) -> Optional[dict]:
+        """The next pending job to start. One whose share would keep less
+        free space than the reserve waits (it's given a not_before) and the
+        next is taken (Dec 2026, backend/disk_reserve.py). Never the same
+        one twice: a wait that didn't save would loop here for ever."""
+        from backend.disk_reserve import wait_for_space
+        waiting: list[int] = []
+        while True:
+            job = await self.queue.get_next_job(
+                exclude_ids=[*self._active_tasks.keys(), *waiting],
+                affinity=local_settings.get("job_affinity", "any"),
+                capabilities=local_settings.get("capabilities", []),
+                translate=local_settings.get("translate_encoder", True),
+            )
+            if job is None or not await wait_for_space(job):
+                return job
+            waiting.append(job["id"])
 
     async def _worker_task(self, job: dict) -> None:
         """Process a single job. Runs as an independent async task."""
