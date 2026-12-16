@@ -4016,6 +4016,19 @@ async def convert_file(
                 external_sub_files = without_replaced(external_sub_files, ocr_subs) or None
             print(f"[CONVERT] {len(ocr_subs)} of {len(_ocr_plan)} image subtitle(s) read into SRT", flush=True)
 
+    # mkvmerge's WebVTT tracks, which ffmpeg can't read in an MKV (Dec 2026):
+    # the kept ones extracted and merged back as SRT. The subtitle mapping
+    # above leaves the tracks themselves out (no codec).
+    vtt_subs: list[dict] = []
+    _unreadable = {t.get("stream_index") for t in (probe_data or {}).get("subtitle_tracks") or []
+                   if not t.get("codec") and not t.get("external")} - sub_remove_set
+    if _unreadable and not disc_type and not prestrip_path and not command_only:
+        from backend.image_sub_ocr import ocr_workdir
+        from backend.webvtt_subs import extract_webvtt
+        ocr_dir = ocr_dir or await asyncio.to_thread(ocr_workdir, input_path)
+        vtt_subs = await _with_step(progress_callback, "Extracting WebVTT subtitles…",
+                                    extract_webvtt(input_path, _unreadable, ocr_dir))
+
     def _drop_ocr_dir() -> None:
         if ocr_dir:
             shutil.rmtree(ocr_dir, ignore_errors=True)
@@ -4159,7 +4172,7 @@ async def convert_file(
             audio_streams_to_keep=audio_streams_to_keep,
             subtitle_streams_to_remove=sub_remove_set if sub_remove_set else None,
             video_map=video_map,
-            external_subtitle_files=[*(external_sub_files or []), *ocr_subs] or None,
+            external_subtitle_files=[*(external_sub_files or []), *ocr_subs, *vtt_subs] or None,
             ffmpeg_threads=ffmpeg_threads,
             use_hw_decode=use_hw,
             hw_decode_backend=_hw_backend,

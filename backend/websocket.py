@@ -39,6 +39,7 @@ STEP_KEYS: dict[str, str] = {
     "VMAF analysis": "steps.vmafAnalysis",
     "VMAF retry": "steps.vmafRetry",
     "Reading image subtitles (OCR)…": "steps.readingImageSubs",
+    "Extracting WebVTT subtitles…": "steps.extractingWebvtt",
     "converting subtitles": "steps.convertingSubtitles",
     "fixing for direct play": "steps.fixingDirectPlay",
     "removing Dolby Vision": "steps.removingDolbyVision",

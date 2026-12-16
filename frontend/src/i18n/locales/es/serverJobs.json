@@ -14,6 +14,7 @@
     "healthCheckStatus": "comprobación de estado ($t(serverJobs:labels.healthStatus.{{status}}))",
     "healthCheckInline": "comprobación de estado ($t(serverJobs:labels.healthMode.{{mode}}))",
     "readingImageSubs": "Leyendo los subtítulos de imagen (OCR)…",
+    "extractingWebvtt": "Extrayendo los subtítulos WebVTT…",
     "convertingSubtitles": "convirtiendo subtítulos",
     "vmafTargetSearch": "Buscando la calidad para el objetivo VMAF…",
     "vmafTargetRound": "Objetivo VMAF: {{quality}} (ronda {{round}})",

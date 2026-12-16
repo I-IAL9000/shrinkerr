@@ -65,6 +65,8 @@ async def _probe_subtitle_stream_codecs(input_path: str) -> dict[int, str]:
     streams need `-c:s:N srt` (mov_text, tx3g) vs `copy` (everything else).
     Returns an empty dict on any probe failure — caller treats that the same
     as "no info" and falls back to the pre-v0.7.18 blanket-copy path.
+    A subtitle whose format ffmpeg can't identify (no codec_name) maps to ""
+    (Dec 2026): build_remux_cmd leaves it out.
     """
     cmd = [
         "ffprobe", "-v", "quiet",
@@ -89,8 +91,8 @@ async def _probe_subtitle_stream_codecs(input_path: str) -> dict[int, str]:
     for s in data.get("streams") or []:
         idx = s.get("index")
         codec = s.get("codec_name")
-        if isinstance(idx, int) and codec:
-            out[idx] = str(codec).lower()
+        if isinstance(idx, int):
+            out[idx] = str(codec).lower() if codec else ""
     return out
 
 
@@ -133,6 +135,15 @@ def build_remux_cmd(
     # for the text content (timing + dialogue preserved).
     CONVERTIBLE_TEXT_SUBS = {"mov_text", "tx3g"}
 
+    def unreadable(idx: int) -> bool:
+        # A subtitle format ffmpeg can't identify (Dec 2026): matroska can't
+        # write it — "Subtitle codec none (0) is not supported", exit 218 —
+        # so the clean-up failed. A conversion leaves it out too.
+        if (subtitle_stream_codecs or {}).get(idx) != "":
+            return False
+        print(f"[REMUX] Leaving out subtitle stream #{idx}: ffmpeg can't identify its format", flush=True)
+        return True
+
     cmd = [
         # v0.9.40: +genpts generates presentation timestamps for inputs that
         # lack them (common in AVIs). matroska requires timestamps, so without
@@ -167,6 +178,8 @@ def build_remux_cmd(
     sub_codec_args: list[str] = []
     if keep_subtitle_indices is not None:
         for idx in keep_subtitle_indices:
+            if unreadable(idx):
+                continue
             cmd += ["-map", f"0:{idx}"]
             codec = ((subtitle_stream_codecs or {}).get(idx) or "").lower()
             if codec in CONVERTIBLE_TEXT_SUBS:
@@ -180,6 +193,8 @@ def build_remux_cmd(
         # everything else. Without this path the next branch's `-map 0:s?`
         # + global `-c copy` fail-muxes any mov_text source.
         for idx, codec in sorted(subtitle_stream_codecs.items()):
+            if unreadable(idx):
+                continue
             cmd += ["-map", f"0:{idx}"]
             codec_l = (codec or "").lower()
             if codec_l in CONVERTIBLE_TEXT_SUBS:
@@ -344,10 +359,23 @@ async def remux_audio(
                 replaced = {s["stream_index"] for s in ocr_subs if s.get("stream_index") is not None}
                 every = keep_subtitle_indices if keep_subtitle_indices is not None else [t["stream_index"] for t in tracks]
                 keep_subtitle_indices = [i for i in every if i not in replaced]
+    # mkvmerge's WebVTT tracks, which ffmpeg can't read in an MKV (Dec 2026):
+    # extracted and merged back as SRT — build_remux_cmd leaves the track out.
+    unreadable = {i for i, codec in (await _probe_subtitle_stream_codecs(input_path)).items() if codec == ""}
+    if keep_subtitle_indices is not None:
+        unreadable &= set(keep_subtitle_indices)
+    vtt_subs: list[dict] = []
+    if unreadable:
+        from backend.image_sub_ocr import ocr_workdir
+        from backend.webvtt_subs import extract_webvtt
+        if progress_callback:
+            await progress_callback(0.0, step="Extracting WebVTT subtitles…")
+        ocr_dir = ocr_dir or await asyncio.to_thread(ocr_workdir, input_path)
+        vtt_subs = await extract_webvtt(input_path, unreadable, ocr_dir)
     try:
         return await _remux_audio(input_path, keep_audio_indices, duration, progress_callback,
                                   keep_subtitle_indices, audio_languages, proc_callback, on_output_placed,
-                                  ocr_subs=ocr_subs, compat_track=compat_track, originals=originals,
+                                  ocr_subs=ocr_subs, vtt_subs=vtt_subs, compat_track=compat_track, originals=originals,
                                   drop_replaced=bool(ocr_subs) and not keep_image_subs,
                                   drop_dolby_vision=drop_dolby_vision)
     finally:
@@ -365,6 +393,7 @@ async def _remux_audio(
     proc_callback: Optional[Callable] = None,
     on_output_placed: Optional[Callable] = None,
     ocr_subs: list[dict] | None = None,
+    vtt_subs: list[dict] | None = None,
     drop_replaced: bool = False,
     compat_track: dict | None = None,
     originals: dict | None = None,
@@ -455,7 +484,7 @@ async def _remux_audio(
     cmd = build_remux_cmd(
         input_path, temp_path, keep_audio_indices,
         keep_subtitle_indices=keep_subtitle_indices,
-        external_subtitle_files=[*(ext_subs or []), *(ocr_subs or [])] or None,
+        external_subtitle_files=[*(ext_subs or []), *(ocr_subs or []), *(vtt_subs or [])] or None,
         subtitle_stream_codecs=sub_codecs or None,
         audio_languages=audio_languages,
         video_map=_video_map(film),
