@@ -504,7 +504,6 @@ const FileRow = memo(function FileRow({
   onToggleExpand: () => void;
 }) {
   const { t } = useTranslation(["library", "common"]);
-  const confirm = useConfirm();
   const codecLabel = getCodecLabel(file.video_codec, file.needs_conversion);
   const codecClass = file.needs_conversion ? "x264" : "x265";
 
@@ -610,12 +609,7 @@ const FileRow = memo(function FileRow({
             title={t("library:tree.removeFromListTitle")} aria-label={t("library:tree.removeFromList")}>&times;</button>
           {onDeleteFile && (
             <button
-              onClick={async (e) => {
-                e.stopPropagation();
-                if (await confirm({ message: t("library:tree.trashConfirm", { name: file.file_name }), confirmLabel: t("common:actions.moveToTrash"), danger: true })) {
-                  onDeleteFile(file.file_path);
-                }
-              }}
+              onClick={(e) => { e.stopPropagation(); onDeleteFile(file.file_path); }}
               style={{ background: "none", border: "none", color: "var(--danger)", cursor: "pointer", padding: 4, display: "inline-flex", alignItems: "center", borderRadius: 4, opacity: 0.6 }}
               onMouseEnter={(e) => (e.currentTarget.style.opacity = "1")}
               onMouseLeave={(e) => (e.currentTarget.style.opacity = "0.6")}

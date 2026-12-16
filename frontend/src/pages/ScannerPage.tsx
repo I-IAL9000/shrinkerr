@@ -559,6 +559,9 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
   };
 
   const handleDeleteFile = async (filePath: string) => {
+    // Asked here, for the tree and the poster view alike: the poster view's
+    // trash icon deleted on the first click (Dec 2026).
+    if (!await confirm({ message: t("library:tree.trashConfirm", { name: filePath.split("/").pop() }), confirmLabel: t("common:actions.moveToTrash"), danger: true })) return;
     try {
       const res = await deleteFileFromDisk(filePath);
       if (res.file_deleted) {

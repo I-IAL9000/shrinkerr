@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo mode never hands out the API key, backups or download scripts; links in the in-app changelog only open http(s) addresses; scan progress and cancel files live in the data folder instead of fixed names in `/tmp`.
 
 ### Fixed
+- **The Scanner asks before the trash icon on a title's file moves it to the trash**: in the poster view it trashed the file on the first click (the folder view already asked).
 - **The queue keeps free space on each share instead of filling it**: it started jobs until a share had 2 GB left (each counted only its own file), and once the share was full it failed every waiting job on it — hundreds in minutes — while the share reached 0 B and took other apps and its mount down with it. A job now starts only if its share keeps **Keep free on each share** (Settings → Notifications, formerly "Disk threshold", 50 GB) after it and the jobs running there; otherwise it waits and jobs on other shares go on.
 - **Retry all and Re-request all on the Queue's Failed tab act on every failed job**, not only the first 100 the page had loaded: after 811 failures, 711 stayed failed.
 - **Downloads the NZBGet / SABnzbd script queues stay out of the Scanner**: each one stayed listed after Sonarr / Radarr moved it into your library, a title per release folder (a season showed as ten titles of one file). They're no longer listed, and their rows go once the file leaves the download folder.
