@@ -228,7 +228,6 @@ def build_remux_cmd(
             sub_codec_args += [f"-disposition:s:{out_sub_idx}", "forced"]
         out_sub_idx += 1
 
-    cmd += ["-map", "0:t?"]
     # v0.9.36: stamp per-audio language onto the mkv output. Used to apply a
     # language detected for an untaggable source (AVI etc.) that couldn't be
     # written in place. keep_audio_indices is in output order, so out_a_idx
@@ -265,6 +264,13 @@ def build_remux_cmd(
     if compat_track:
         from backend.converter import compat_track_args
         cmd += ["-map", f"0:{compat_track['source']}", *compat_track_args(compat_track)]
+    # Attachments (fonts) last, as a conversion maps them (Dec 2026): while
+    # an audio encoder runs, ffmpeg passes the copied streams' packets to the
+    # output stream at the same position counting only non-attachments, so
+    # fonts mapped before the audio got its packets — "Received a packet for
+    # an attachment stream", exit 234, on every anime clean-up adding a
+    # compatibility track.
+    cmd += ["-map", "0:t?"]
     cmd += [output_path]
     return cmd
 
