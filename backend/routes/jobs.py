@@ -809,6 +809,13 @@ async def _jobs_from_scan(file_paths: list[str], payload: BulkQueueFromScanReque
                 job_type = "audio"
             if job_type is None and dovi.remux_outcome(row.get("hdr_format")) == "removed":
                 job_type = "audio"  # the clean-up drops its Dolby Vision ("Convert to HDR10", v0.10.0)
+            # A disc can't be remuxed: its tracks go only by converting it. One
+            # kept from converting is left out, not queued to fail (Dec 2026:
+            # Seventh Son's clean-up "can't run on a disc image").
+            if job_type == "audio" and row.get("disc_type"):
+                print(f"[QUEUE] Skipped {fp}: a disc is cleaned up only by converting it, and it isn't converted",
+                      flush=True)
+                continue
             if job_type is None:
                 # Nothing to do and the file was explicitly exempted from
                 # conversion (ignore rule / cleanup-only) — skip with a note.
@@ -2578,6 +2585,8 @@ async def _estimate_jobs_impl(payload: EstimateRequest):
                 continue
             else:
                 jt = "audio"
+            if jt == "audio" and row.get("disc_type"):
+                continue  # not converted, a disc isn't queued (as add-from-scan has it)
 
             total_files += 1
             _auto("priority", str(_auto_priority(rule, fp, unwatched_folders)),
