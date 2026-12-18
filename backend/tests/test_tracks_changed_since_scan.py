@@ -115,3 +115,74 @@ async def test_cleanup_runs_when_the_tracks_are_unchanged(test_db, tmp_path, mon
     status, error_key, calls = await _run_audio_job(test_db, path, [2], monkeypatch)
     assert error_key != "errors.tracksChanged"
     assert len(calls) == 1
+
+
+# Remote nodes (Dec 2026): they were handed the job's indices as stored — the
+# check ran only in the server's own worker. The server now checks a job that
+# removes tracks against the file before a node gets it: in the background,
+# the node told to ask again.
+
+async def _node(db_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    import backend.nodes as nodes
+    import backend.routes.nodes as nodes_route
+    for name, module in list(sys.modules.items()):
+        if name.startswith("backend.") and isinstance(getattr(module, "DB_PATH", None), str):
+            monkeypatch.setattr(module, "DB_PATH", db_path)
+
+    async def no_token(*a, **kw):
+        return None
+
+    async def room(job):
+        return False
+    monkeypatch.setattr(nodes_route, "_require_node_token", no_token)
+    monkeypatch.setattr("backend.disk_reserve.wait_for_space", room)
+    monkeypatch.setattr(nodes_route, "_track_checks", {})
+    monkeypatch.setattr(nodes_route, "_tracks_checked", {})
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(node_manager=nodes.NodeManager())))
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute("INSERT INTO worker_nodes (id, name, capabilities, status, registered_at) "
+                         "VALUES ('n1', 'n1', '[\"libx265\"]', 'online', 'x')")
+        await db.commit()
+
+    async def ask():
+        job = (await nodes_route.request_job(nodes_route.RequestJobBody(node_id="n1"), request))["job"]
+        return job and (job["id"], json.loads(job["audio_tracks_to_remove"] or "[]"))
+
+    async def checked():
+        import asyncio
+        await asyncio.gather(*list(nodes_route._track_checks.values()))
+    return ask, checked
+
+
+@pytest.mark.asyncio
+async def test_a_node_gets_a_cleanup_once_its_tracks_are_checked(test_db, tmp_path, monkeypatch):
+    path = tmp_path / "Movie (2009).mkv"
+    await _scan_row(test_db, path, ["ger", "rus"])
+    _mkv(path, ["rus", "ger"])                         # the German track is at stream 2 now
+    job_id = await JobQueue(test_db).add_job(str(path), "audio", audio_tracks_to_remove=[2])
+    ask, checked = await _node(test_db, monkeypatch)
+    assert await ask() is None                         # the node asks again in a moment
+    await checked()
+    assert await ask() == (job_id, [1])                # the Russian track, as the file is now
+
+
+@pytest.mark.asyncio
+async def test_a_node_isnt_given_a_cleanup_that_cant_be_planned_again(test_db, tmp_path, monkeypatch):
+    import backend.routes.jobs as jobs_route
+
+    async def unwritable(*a, **kw):
+        return None
+    monkeypatch.setattr(jobs_route, "replan_track_work", unwritable)
+    path = tmp_path / "Movie (2009).mkv"
+    await _scan_row(test_db, path, ["ger", "rus"])
+    _mkv(path, ["rus", "ger"])
+    job_id = await JobQueue(test_db).add_job(str(path), "audio", audio_tracks_to_remove=[2])
+    ask, checked = await _node(test_db, monkeypatch)
+    assert await ask() is None
+    await checked()
+    assert await ask() is None
+    async with aiosqlite.connect(test_db) as db:
+        async with db.execute("SELECT status, error_key FROM jobs WHERE id = ?", (job_id,)) as cur:
+            assert await cur.fetchone() == ("failed", "errors.tracksChanged")

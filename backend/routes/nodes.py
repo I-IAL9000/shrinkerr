@@ -286,6 +286,71 @@ async def heartbeat(req: HeartbeatRequest, request: Request):
     return response
 
 
+# A job that removes tracks is checked against the file before a node gets
+# it, as the server's own worker checks it (M9; Dec 2026 — nodes were handed
+# the indices as stored, and a file changed since its scan lost other
+# tracks). The check probes the file, which can be slow on a share, so it
+# runs in the background and the node asks again. Checks in progress by job
+# id; and checked jobs, (job id, path) → when, handed out within a while.
+_track_checks: dict[int, asyncio.Task] = {}
+_tracks_checked: dict[tuple, float] = {}
+_TRACK_CHECK_FRESH_S = 300
+
+
+def _removes_tracks(job: dict) -> bool:
+    for key in ("audio_tracks_to_remove", "subtitle_tracks_to_remove"):
+        try:
+            if json.loads(job.get(key) or "[]"):
+                return True
+        except (ValueError, TypeError):
+            return True  # unreadable: checked, as the worker reads it
+    return False
+
+
+async def _check_tracks(job: dict) -> None:
+    import time
+    import backend.database as database
+    from backend.queue import TRACKS_CHANGED_MSG, plan_against_file
+    from backend.scanner import probe_file
+    from datetime import datetime, timezone
+    try:
+        probe = await probe_file(job["file_path"])
+        if probe is not None:  # unreadable or gone: the node finds that, as before
+            _, _, changed = await plan_against_file(
+                database.DB_PATH, job, probe, json.loads(job.get("audio_tracks_to_remove") or "[]"),
+                json.loads(job.get("subtitle_tracks_to_remove") or "[]"))
+            if changed:
+                print(f"[NODES] Job {job['id']}: {TRACKS_CHANGED_MSG} ({changed}): {job['file_path']}", flush=True)
+                db = await connect_db()
+                try:
+                    cur = await db.execute(
+                        "UPDATE jobs SET status = 'failed', completed_at = ?, error_log = ?, "
+                        "error_key = 'errors.tracksChanged', error_params = NULL "
+                        "WHERE id = ? AND status = 'pending'",
+                        (datetime.now(timezone.utc).isoformat(), f"{TRACKS_CHANGED_MSG} ({changed})", job["id"]))
+                    await db.commit()
+                finally:
+                    await db.close()
+                if cur.rowcount:
+                    await ws_manager.send_job_complete(job["id"], "failed", 0, TRACKS_CHANGED_MSG,
+                                                       error_key="errors.tracksChanged")
+                return
+        _tracks_checked[(job["id"], job["file_path"])] = time.monotonic()
+    except Exception as exc:  # checked again at the next request
+        print(f"[NODES] Couldn't check the tracks of job {job['id']} (non-fatal): {exc}", flush=True)
+    finally:
+        _track_checks.pop(job["id"], None)
+
+
+def _tracks_checked_recently(job: dict) -> bool:
+    import time
+    now = time.monotonic()
+    for key, at in list(_tracks_checked.items()):
+        if now - at > _TRACK_CHECK_FRESH_S:
+            del _tracks_checked[key]
+    return (job["id"], job["file_path"]) in _tracks_checked
+
+
 @router.post("/request-job")
 async def request_job(req: RequestJobBody, request: Request):
     """Worker polls for the next available job matching its capabilities."""
@@ -383,12 +448,14 @@ async def request_job(req: RequestJobBody, request: Request):
         # Health checks run on the server: workers had no handler for them and
         # reported them as passed without checking anything (v0.10.0).
         from datetime import datetime, timezone
+        checking = list(_track_checks)  # left for now; the next job may go meanwhile
         async with db.execute(
             f"SELECT * FROM jobs WHERE status = 'pending' AND job_type != 'health_check' {affinity_filter} "
             f"AND (not_before IS NULL OR not_before <= ?) "  # an import waiting for Bazarr (v0.10.0)
             f"AND review_approved = 0 "  # an approved review is placed by the server (v0.10.0)
+            f"AND id NOT IN ({','.join('?' * len(checking))}) "
             f"ORDER BY priority DESC, queue_order ASC LIMIT 1",
-            [*affinity_params, datetime.now(timezone.utc).isoformat()],
+            [*affinity_params, datetime.now(timezone.utc).isoformat(), *checking],
         ) as cur:
             job = await cur.fetchone()
     finally:
@@ -398,12 +465,16 @@ async def request_job(req: RequestJobBody, request: Request):
         return {"job": None}
 
     job = dict(job)
+    if _removes_tracks(job) and not _tracks_checked_recently(job):
+        _track_checks[job["id"]] = asyncio.create_task(_check_tracks(job))
+        return {"job": None}  # the node asks again in a few seconds
     from backend.disk_reserve import wait_for_space
     if await wait_for_space(job):  # its share would keep too little free (Dec 2026); the node polls again
         return {"job": None}
 
     # Assign this job to the node
     assigned = await nm.assign_job_to_node(req.node_id, job)
+    _tracks_checked.pop((job["id"], job["file_path"]), None)  # checked again if it comes back
     from backend.rule_actions import queued_settings
     job_settings = queued_settings(dict(assigned)) if assigned else {}  # before the server's fill the same keys
     if assigned is None:

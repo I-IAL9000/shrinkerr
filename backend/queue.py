@@ -1295,6 +1295,77 @@ async def _cleanup_expired_backups():
         print(f"[BACKUP] Cleaned up {deleted} expired backup(s) (older than {days} days)", flush=True)
 
 
+TRACKS_CHANGED_MSG = "The file's tracks changed since it was scanned; rescan it and queue the cleanup again"
+
+
+async def tracks_changed_since_scan(db_path: str, file_path: str, probe: dict,
+                                    audio_remove: list, sub_remove: list) -> Optional[str]:
+    """Describe the first track to remove that isn't, in the file as it is
+    now, the track the Scanner listed at that index — or None when they
+    all still match (or there's no scan row to compare with). External
+    sidecar subtitles (negative indices) aren't streams and are skipped."""
+    from backend.scanner import languages_match
+    db = await aiosqlite.connect(db_path)
+    db.row_factory = aiosqlite.Row
+    try:
+        async with db.execute(
+            "SELECT audio_tracks_json, subtitle_tracks_json FROM scan_results WHERE file_path = ?",
+            (file_path,),
+        ) as cur:
+            row = await cur.fetchone()
+    finally:
+        await db.close()
+    if not row:
+        return None
+    for kind, removing, stored_json, probed in (
+        ("audio", audio_remove, row["audio_tracks_json"], probe.get("audio_tracks") or []),
+        ("subtitle", sub_remove, row["subtitle_tracks_json"], probe.get("subtitle_tracks") or []),
+    ):
+        try:
+            stored = {t.get("stream_index"): t for t in json.loads(stored_json or "[]")}
+        except (ValueError, TypeError):
+            return f"{kind} track list unreadable"
+        now = {t.get("stream_index"): t for t in probed}
+        for idx in removing:
+            if not isinstance(idx, int) or idx < 0:
+                continue
+            was, cur_t = stored.get(idx), now.get(idx)
+            if was is None or cur_t is None:
+                return f"{kind} stream {idx} is gone"
+            if (not languages_match(was.get("language") or "und", cur_t.get("language") or "und")
+                    or (was.get("codec") or "") != (cur_t.get("codec") or "")):
+                return (f"{kind} stream {idx} was {was.get('language')} {was.get('codec')}, "
+                        f"now {cur_t.get('language')} {cur_t.get('codec')}")
+    return None
+
+
+async def plan_against_file(db_path: str, job: dict, probe: dict, audio_remove: list,
+                            sub_remove: list) -> tuple[list, list, Optional[str]]:
+    """M9 (v0.10.0): the indices to remove were chosen from the Scanner's
+    track list. If the file changed since (an *arr upgrade, a re-mux, a
+    conversion the row missed), they point at other tracks — never remove
+    those. Dec 2026: the file is read into its row again and what to remove
+    worked out from it, as the user was asked to (rescan, queue again), and
+    stored on the job with job["direct_play"]. Returns (audio, subtitles,
+    None), or the job's own lists and what changed when that can't be done
+    (the job fails). Run by the server's worker and, for remote nodes,
+    before a node gets the job (routes/nodes.py)."""
+    if not (audio_remove or sub_remove):
+        return audio_remove, sub_remove, None
+    changed = await tracks_changed_since_scan(db_path, job["file_path"], probe, audio_remove, sub_remove)
+    if not changed:
+        return audio_remove, sub_remove, None
+    from backend.routes.jobs import replan_track_work
+    replanned = await replan_track_work(job, probe)
+    if replanned is None:
+        return audio_remove, sub_remove, changed
+    audio_remove, sub_remove, job["direct_play"] = replanned
+    await JobQueue(db_path).set_track_work(job["id"], audio_remove, sub_remove, job["direct_play"])
+    print(f"[QUEUE] Job {job['id']}: the file changed since it was scanned ({changed}); read again, "
+          f"removing audio {audio_remove} and subtitles {sub_remove}: {job['file_path']}", flush=True)
+    return audio_remove, sub_remove, None
+
+
 async def refresh_converted_scan_row(db_path: str, job_id: int, file_path: str,
                                      current_file_path: str, output_codec: Optional[str] = None) -> Optional[dict]:
     """Point a job and its scan_results row at the output that replaced
@@ -1556,45 +1627,6 @@ class QueueWorker:
     def _is_transient_db_lock(error_log) -> bool:
         msg = str(error_log or "").lower()
         return "database is locked" in msg or "database is busy" in msg
-
-    async def _tracks_changed_since_scan(self, file_path: str, probe: dict,
-                                         audio_remove: list, sub_remove: list) -> Optional[str]:
-        """Describe the first track to remove that isn't, in the file as it is
-        now, the track the Scanner listed at that index — or None when they
-        all still match (or there's no scan row to compare with). External
-        sidecar subtitles (negative indices) aren't streams and are skipped."""
-        from backend.scanner import languages_match
-        db = await self._db()
-        try:
-            async with db.execute(
-                "SELECT audio_tracks_json, subtitle_tracks_json FROM scan_results WHERE file_path = ?",
-                (file_path,),
-            ) as cur:
-                row = await cur.fetchone()
-        finally:
-            await db.close()
-        if not row:
-            return None
-        for kind, removing, stored_json, probed in (
-            ("audio", audio_remove, row["audio_tracks_json"], probe.get("audio_tracks") or []),
-            ("subtitle", sub_remove, row["subtitle_tracks_json"], probe.get("subtitle_tracks") or []),
-        ):
-            try:
-                stored = {t.get("stream_index"): t for t in json.loads(stored_json or "[]")}
-            except (ValueError, TypeError):
-                return f"{kind} track list unreadable"
-            now = {t.get("stream_index"): t for t in probed}
-            for idx in removing:
-                if not isinstance(idx, int) or idx < 0:
-                    continue
-                was, cur_t = stored.get(idx), now.get(idx)
-                if was is None or cur_t is None:
-                    return f"{kind} stream {idx} is gone"
-                if (not languages_match(was.get("language") or "und", cur_t.get("language") or "und")
-                        or (was.get("codec") or "") != (cur_t.get("codec") or "")):
-                    return (f"{kind} stream {idx} was {was.get('language')} {was.get('codec')}, "
-                            f"now {cur_t.get('language')} {cur_t.get('codec')}")
-        return None
 
     async def _finalize(self, job_id: int) -> None:
         """The output replaced the original: never run this job again (H5).
@@ -2806,35 +2838,17 @@ class QueueWorker:
                                                error_key="errors.audioCleanupOnDisc")
                 return
 
-            # M9 (v0.10.0): the indices to remove were chosen from the Scanner's
-            # track list. If the file changed since (an *arr upgrade, a re-mux),
-            # they point at other tracks — never remove those. Dec 2026: read
-            # the file into its row again and work out what to remove from it,
-            # as the user was asked to (rescan, queue again); the job fails
-            # only when that can't be done.
-            if audio_tracks_to_remove or subtitle_tracks_to_remove:
-                changed = await self._tracks_changed_since_scan(
-                    file_path, probe, audio_tracks_to_remove, subtitle_tracks_to_remove)
-                if changed:
-                    from backend.routes.jobs import replan_track_work
-                    replanned = await replan_track_work(job, probe)
-                    if replanned is not None:
-                        audio_tracks_to_remove, subtitle_tracks_to_remove, job["direct_play"] = replanned
-                        await self.queue.set_track_work(job_id, audio_tracks_to_remove, subtitle_tracks_to_remove,
-                                                        job["direct_play"])
-                        print(f"[WORKER] Job {job_id}: the file changed since it was scanned ({changed}); "
-                              f"read again, removing audio {audio_tracks_to_remove} and subtitles "
-                              f"{subtitle_tracks_to_remove}: {file_path}", flush=True)
-                        changed = None
-                if changed:
-                    msg = ("The file's tracks changed since it was scanned; rescan it and "
-                           "queue the cleanup again")
-                    print(f"[WORKER] Job {job_id}: {msg} ({changed}): {file_path}", flush=True)
-                    await self.queue.update_status(job_id, "failed", error_log=f"{msg} ({changed})",
+            # M9 / Dec 2026: the tracks to remove checked against the file, and
+            # worked out again from it if it changed (plan_against_file).
+            audio_tracks_to_remove, subtitle_tracks_to_remove, changed = await plan_against_file(
+                self.db_path, job, probe, audio_tracks_to_remove, subtitle_tracks_to_remove)
+            if changed:
+                print(f"[WORKER] Job {job_id}: {TRACKS_CHANGED_MSG} ({changed}): {file_path}", flush=True)
+                await self.queue.update_status(job_id, "failed", error_log=f"{TRACKS_CHANGED_MSG} ({changed})",
+                                               error_key="errors.tracksChanged")
+                await ws_manager.send_job_complete(job_id, "failed", 0, TRACKS_CHANGED_MSG,
                                                    error_key="errors.tracksChanged")
-                    await ws_manager.send_job_complete(job_id, "failed", 0, msg,
-                                                       error_key="errors.tracksChanged")
-                    return
+                return
 
         jobs_total = stats["total_jobs"]
         jobs_completed = stats["completed"]
