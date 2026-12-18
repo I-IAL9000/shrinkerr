@@ -259,6 +259,47 @@ def track_work(row: dict) -> tuple[list[int], list[int], bool]:
     return audio_remove, sub_remove, has_audio_work
 
 
+async def replan_track_work(job: dict, probe: dict) -> Optional[tuple[list[int], list[int], Optional[str]]]:
+    """For a job whose tracks to remove aren't the file's any more (Dec 2026):
+    what "rescan it and queue the cleanup again" gives. The file's Scanner
+    row is written again from `probe` (the worker's, of the file as it is
+    now; choices made by hand stay on the same streams) and the tracks to
+    remove worked out from it as Add to Queue does, with the file's rule.
+    Of the job's direct-play fixes, those the file still needs. Returns
+    (audio, subtitles, direct_play), or None when the row couldn't be
+    written."""
+    import backend.database as database
+    from backend.direct_play import job_fixes, problems_for
+    from backend.routes.scan import _write_batch
+    from backend.rule_actions import tracks_for_rule
+    from backend.rule_resolver import resolve_rules_for_batch
+    from backend.watcher import scan_settings, scanned_from_probe
+    path = job["file_path"]
+    try:
+        source_codecs, global_cq = await scan_settings(database.DB_PATH)
+        scanned = await scanned_from_probe(path, probe, source_codecs, global_cq)
+        await _write_batch(database.DB_PATH, [scanned], datetime.now(timezone.utc).isoformat())
+    except Exception as exc:
+        print(f"[QUEUE] Couldn't store the tracks of {path} again: {exc}", flush=True)
+        return None
+    db = await connect_db()
+    try:
+        async with db.execute("SELECT audio_tracks_json, subtitle_tracks_json, native_language, duration "
+                              "FROM scan_results WHERE file_path = ?", (path,)) as cur:
+            row = await cur.fetchone()
+        direct_play = job.get("direct_play")
+        if direct_play:
+            needed = set((await problems_for(db, [path])).get(path, []))
+            direct_play = ",".join(sorted(job_fixes(job) & needed))
+    finally:
+        await db.close()
+    if row is None:
+        return None
+    rule = (await resolve_rules_for_batch([path])).get(path)
+    audio_remove, sub_remove, _ = track_work(tracks_for_rule(dict(row), rule))
+    return audio_remove, sub_remove, direct_play
+
+
 def native_first(row: dict, audio_remove: list[int]) -> Optional[str]:
     """The original language when a job moves its audio first (the Scanner's
     rule, scanner.needs_native_reorder, over the tracks the job keeps). `row`

@@ -823,6 +823,20 @@ class JobQueue:
         finally:
             await db.close()
 
+    async def set_track_work(self, job_id: int, audio_remove: list[int], sub_remove: list[int],
+                             direct_play: Optional[str]) -> None:
+        """What a job removes and fixes, worked out again (replan_track_work)."""
+        db = await self._connect()
+        try:
+            await db.execute(
+                "UPDATE jobs SET audio_tracks_to_remove = ?, subtitle_tracks_to_remove = ?, direct_play = ? "
+                "WHERE id = ?",
+                (json.dumps(audio_remove), json.dumps(sub_remove), direct_play, job_id),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
     async def update_space_saved(self, job_id: int, space_saved: int) -> None:
         db = await self._connect()
         try:
@@ -2794,10 +2808,24 @@ class QueueWorker:
 
             # M9 (v0.10.0): the indices to remove were chosen from the Scanner's
             # track list. If the file changed since (an *arr upgrade, a re-mux),
-            # they point at other tracks — refuse instead of removing those.
+            # they point at other tracks — never remove those. Dec 2026: read
+            # the file into its row again and work out what to remove from it,
+            # as the user was asked to (rescan, queue again); the job fails
+            # only when that can't be done.
             if audio_tracks_to_remove or subtitle_tracks_to_remove:
                 changed = await self._tracks_changed_since_scan(
                     file_path, probe, audio_tracks_to_remove, subtitle_tracks_to_remove)
+                if changed:
+                    from backend.routes.jobs import replan_track_work
+                    replanned = await replan_track_work(job, probe)
+                    if replanned is not None:
+                        audio_tracks_to_remove, subtitle_tracks_to_remove, job["direct_play"] = replanned
+                        await self.queue.set_track_work(job_id, audio_tracks_to_remove, subtitle_tracks_to_remove,
+                                                        job["direct_play"])
+                        print(f"[WORKER] Job {job_id}: the file changed since it was scanned ({changed}); "
+                              f"read again, removing audio {audio_tracks_to_remove} and subtitles "
+                              f"{subtitle_tracks_to_remove}: {file_path}", flush=True)
+                        changed = None
                 if changed:
                     msg = ("The file's tracks changed since it was scanned; rescan it and "
                            "queue the cleanup again")

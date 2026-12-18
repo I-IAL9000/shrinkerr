@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo mode never hands out the API key, backups or download scripts; links in the in-app changelog only open http(s) addresses; scan progress and cancel files live in the data folder instead of fixed names in `/tmp`.
 
 ### Fixed
+- **A clean-up whose file changed since it was scanned reads the file again instead of failing**: it stores the file's tracks in the Scanner again, works out what to remove from them with your rules and runs (or finishes, when nothing's left), dropping direct-play fixes the file no longer needs — before, it failed with "rescan it and queue the cleanup again" (42 clean-ups of files converted in September, whose Scanner rows still listed the source's tracks).
 - **Clean-ups of files with fonts attached (anime, mostly) no longer fail when they add a compatibility track**: ffmpeg handed the audio's packets to the font attachments ("Received a packet for an attachment stream", exit 234); attachments are now mapped last, as conversions map them.
 - **WebVTT subtitles in MKV files are kept, as SRT**: ffmpeg can't read the track mkvmerge stores them in, so a conversion left them out and a clean-up failed ("Subtitle codec none (0) is not supported", exit 218). They're extracted with mkvextract and merged back; a subtitle format nothing can read is left out of a clean-up too.
 - **The Scanner asks before the trash icon on a title's file moves it to the trash**: in the poster view it trashed the file on the first click (the folder view already asked).
