@@ -4143,6 +4143,12 @@ async def convert_file(
         _vpf = (source_pix_fmt or "").lower()
         _v_hbd = ("p10" in _vpf) or ("p12" in _vpf) or ("10le" in _vpf) or ("12le" in _vpf)
         nvenc_effective_bit_depth = "10bit" if _v_hbd else "8bit"
+    # HDR is encoded in 10-bit whatever the setting or the source (Dec 2026:
+    # an 8-bit HDR10 rip came out 8-bit under "auto", and _hdr_failure refused
+    # it after the whole encode).
+    if source_hdr and nvenc_effective_bit_depth == "8bit":
+        nvenc_effective_bit_depth = "10bit"
+        print(f"[CONVERT] {source_hdr.upper()} source: encoding in 10-bit", flush=True)
 
     # v0.7.14: NVDEC silently falls back to software decode for frames it
     # can't decode on-GPU (e.g. sources with "unknown" colour metadata).

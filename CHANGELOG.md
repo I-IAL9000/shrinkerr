@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo mode never hands out the API key, backups or download scripts; links in the in-app changelog only open http(s) addresses; scan progress and cancel files live in the data folder instead of fixed names in `/tmp`.
 
 ### Fixed
+- **HDR video is always encoded in 10-bit**: with Bit Depth on "Match source" or 8-bit, an 8-bit HDR10 file came out 8-bit and was refused after the whole encode ("lost its HDR in the encode"); the same with VideoToolbox.
 - **Add to Queue leaves out a disc it doesn't convert instead of queuing a clean-up that fails**: a disc's tracks go only by converting it, so one kept from converting (Cleanup only, Ignore, a rule, a conversion filter) became a clean-up that "can't run on a disc image"; the dialog's count agrees.
 - **Remote worker nodes get the same track check as the server**: a job that removes tracks is checked against the file (and worked out again if it changed) before a node gets it; nodes used the stored indices, so a file changed since its scan could lose the wrong tracks.
 - **A clean-up whose file changed since it was scanned reads the file again instead of failing**: it stores the file's tracks in the Scanner again, works out what to remove from them with your rules and runs (or finishes, when nothing's left), dropping direct-play fixes the file no longer needs — before, it failed with "rescan it and queue the cleanup again" (42 clean-ups of files converted in September, whose Scanner rows still listed the source's tracks).

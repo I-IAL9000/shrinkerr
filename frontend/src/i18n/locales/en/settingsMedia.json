@@ -110,7 +110,7 @@
       "10bit": "10-bit (main10 / p010le) — default",
       "8bit": "8-bit (main / nv12) — Maxwell-compatible",
       "auto": "Match source (10-bit in → 10-bit out, else 8-bit)",
-      "help": "<b>10-bit</b> is best for quality (less banding, slightly larger files on most sources) but requires <b>Pascal-or-newer NVIDIA</b> (GTX 10xx / Quadro P-series / RTX). <b>8-bit</b> is the only option for second-generation Maxwell (GTX 950 and up, most Quadro M-series), produces smaller files on most material, and encodes a little faster. <b>Match source</b> uses 10-bit only when the source is already 10-bit, otherwise 8-bit — avoids the upconvert overhead when the input doesn't benefit from it.",
+      "help": "<b>10-bit</b> is best for quality (less banding, slightly larger files on most sources) but requires <b>Pascal-or-newer NVIDIA</b> (GTX 10xx / Quadro P-series / RTX). <b>8-bit</b> is the only option for second-generation Maxwell (GTX 950 and up, most Quadro M-series), produces smaller files on most material, and encodes a little faster. <b>Match source</b> uses 10-bit only when the source is already 10-bit, otherwise 8-bit — avoids the upconvert overhead when the input doesn't benefit from it. HDR video is always encoded in 10-bit.",
       "summary": "10-bit bands less; it needs an NVIDIA GTX 10-series or newer."
     },
     "antiBanding": {

@@ -110,7 +110,7 @@
       "10bit": "10 bits (main10 / p010le) — predeterminado",
       "8bit": "8 bits (main / nv12) — compatible con Maxwell",
       "auto": "Igual que el origen (10 bits de entrada → 10 bits de salida; si no, 8 bits)",
-      "help": "<b>10 bits</b> ofrece la mejor calidad (menos bandas, archivos algo más grandes en la mayoría de orígenes), pero requiere <b>NVIDIA Pascal o posterior</b> (GTX 10xx / Quadro serie P / RTX). <b>8 bits</b> es la única opción para Maxwell de segunda generación (GTX 950 en adelante, la mayoría de Quadro serie M), genera archivos más pequeños con la mayoría del material y codifica algo más rápido. <b>Igual que el origen</b> usa 10 bits solo si el origen ya es de 10 bits y, si no, 8 bits: evita el coste de la conversión cuando la entrada no se beneficia de ella.",
+      "help": "<b>10 bits</b> ofrece la mejor calidad (menos bandas, archivos algo más grandes en la mayoría de orígenes), pero requiere <b>NVIDIA Pascal o posterior</b> (GTX 10xx / Quadro serie P / RTX). <b>8 bits</b> es la única opción para Maxwell de segunda generación (GTX 950 en adelante, la mayoría de Quadro serie M), genera archivos más pequeños con la mayoría del material y codifica algo más rápido. <b>Igual que el origen</b> usa 10 bits solo si el origen ya es de 10 bits y, si no, 8 bits: evita el coste de la conversión cuando la entrada no se beneficia de ella. El vídeo HDR siempre se codifica en 10 bits.",
       "summary": "10 bits producen menos bandas; necesita una NVIDIA GTX serie 10 o más nueva."
     },
     "antiBanding": {

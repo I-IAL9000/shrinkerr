@@ -145,6 +145,9 @@ cards. "Match source" is the recommended setting for mixed libraries —
 8-bit Blu-ray rips encode as 8-bit (smaller, faster), 10-bit anime / 4K
 HDR encodes as 10-bit (preserves source precision).
 
+HDR sources (HDR10, HLG, Dolby Vision) are always encoded in 10-bit,
+whichever option is chosen: 8-bit HDR bands badly.
+
 ## libx265 presets and CRF
 
 Unlike NVENC, libx265 preset cost is **exponential**. Bumping one notch
