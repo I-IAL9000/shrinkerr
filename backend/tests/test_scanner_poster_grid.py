@@ -49,14 +49,15 @@ def test_posters_are_asked_for_in_view_one_request_at_a_time():
 def test_a_titles_menu_leaves_the_selection_as_it_was():
     page = (ROOT / "pages/ScannerPage.tsx").read_text()
     # The menu remembers the selection before the title becomes it...
-    assert "setTitleAction({ path, run, before: { paths: selectedPaths, all: selectAllActive } });" in page
+    assert "setTitleAction({ path, run, before: { paths: selectedPaths, all: selectAllActive, fromAll: fromSelectAll } });" in page
     runner = _body(page, "  useEffect(() => {\n    if (!titleAction", "\n  }, [")
     # ...and puts it back once the action is done, or was cancelled or failed.
     assert "Promise.resolve(titleActions[run]?.()).then(restore, () => restore(false));" in runner
     assert "setSelectAllActive(before.all);" in runner and "setSelectedPaths(before.paths);" in runner
+    assert "setFromSelectAll(before.fromAll);" in runner
     # Without the title when the action took it out of the list (done, not cancelled).
     assert 'done === true && ["ignore", "remove", "trash"].includes(run)' in runner
-    assert "selectAllExcept(path, folders," in runner
+    assert "selectAllExcept(path, folders," in runner and "untick(before.paths, path, folders," in runner
     for handler in ("handleBulkIgnore", "handleBulkRemove", "handleBulkDelete"):
         assert "return true;" in _body(page, f"const {handler} = async"), handler
     # Add to Queue on a title keeps the selection when the dialog adds it.

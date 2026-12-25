@@ -23,7 +23,7 @@ import RenameModal from "../components/RenameModal";
 import ReplaceCorruptModal from "../components/ReplaceCorruptModal";
 import type { ScannedFile, ScanProgress, AudioTrack, SubtitleTrack } from "../types";
 import { encoderSettingsLabel } from "../utils/encoderLabel";
-import { selectAllExcept } from "../utils/selection";
+import { countFiles, covers, selectAllExcept, tick, toggle, untick } from "../utils/selection";
 import { TRACKS_CHANGED } from "../components/FileDetail";
 import { useVisibleInterval } from "../useVisibleInterval";
 
@@ -105,6 +105,8 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
   }, [location.search]);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [selectAllActive, setSelectAllActive] = useState(false);
+  // selectedPaths is what's left of Select all after unticking (selectionPaths).
+  const [fromSelectAll, setFromSelectAll] = useState(false);
   const [scanStarted, setScanStarted] = useState(false);
   const [backendScanning, setBackendScanning] = useState(false);
   const [refreshingMetadata, setRefreshingMetadata] = useState(false);
@@ -419,21 +421,23 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
 
   const lastClickedPathRef = useRef<string | null>(null);
 
+  const loadedFilePaths = (folder: string) => loadedFiles.get(folder)?.map(f => f.file_path);
+
   const handleToggleSelect = (path: string, shiftKey?: boolean) => {
     if (selectAllActive) {
       // Convert the virtual "everything" selection into an explicit set that
       // still covers folders the user never expanded (v0.9.118), at the level
       // the rows tick: every other folder's branch (v0.10.0, utils/selection).
       setSelectAllActive(false);
-      const next = selectAllExcept(path, folders,
-        folder => loadedFiles.get(folder)?.map(f => f.file_path));
-      setSelectedPaths(next);
+      setFromSelectAll(true);
+      setSelectedPaths(selectAllExcept(path, folders, loadedFilePaths));
       lastClickedPathRef.current = path;
       return;
     }
 
+    if (!selectedPaths.size) setFromSelectAll(false);
     setSelectedPaths((prev) => {
-      const next = new Set(prev);
+      let next = prev;
       if (shiftKey && lastClickedPathRef.current) {
         // Check if selecting individual files (inside poster accordion)
         const isFileSelect = !path.endsWith("/") && !lastClickedPathRef.current.endsWith("/");
@@ -468,9 +472,9 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
           if (lastIdx !== -1 && curIdx !== -1) {
             const start = Math.min(lastIdx, curIdx);
             const end = Math.max(lastIdx, curIdx);
-            for (let i = start; i <= end; i++) next.add(allFiles[i]);
+            for (let i = start; i <= end; i++) next = tick(next, allFiles[i]);
           } else {
-            if (next.has(path)) next.delete(path); else next.add(path);
+            next = toggle(prev, path, folders, loadedFilePaths);
           }
         } else {
           // Range-select folders — build the same visible subset the UI renders
@@ -506,14 +510,13 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
           if (lastIdx !== -1 && curIdx !== -1) {
             const start = Math.min(lastIdx, curIdx);
             const end = Math.max(lastIdx, curIdx);
-            for (let i = start; i <= end; i++) next.add(allPaths[i]);
+            for (let i = start; i <= end; i++) next = tick(next, allPaths[i]);
           } else {
-            if (next.has(path)) next.delete(path); else next.add(path);
+            next = toggle(prev, path, folders, loadedFilePaths);
           }
         }
       } else {
-        if (next.has(path)) next.delete(path);
-        else next.add(path);
+        next = toggle(prev, path, folders, loadedFilePaths);
       }
       lastClickedPathRef.current = path;
       return next;
@@ -594,9 +597,11 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
   };
   // The paths an action takes: those picked, or on Select all the filtered
   // list's files (v0.10.0): Ignore, Rescan, Rename and the Sonarr / Radarr
-  // actions had none to send then, and did nothing.
+  // actions had none to send then, and did nothing. After unticking a few too:
+  // what's left can hold a whole media folder, and these actions would take
+  // every file in it, the ones outside the filter included.
   const selectionPaths = async (): Promise<string[]> => {
-    if (selectAllActive) return (await fetchSelectionFiles()).map(f => f.file_path);
+    if (selectAllActive || fromSelectAll) return (await fetchSelectionFiles()).map(f => f.file_path);
     if (!selectedPaths.size) toast(t("scanner:toasts.noSelection"));
     return Array.from(selectedPaths);
   };
@@ -981,8 +986,8 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
     // that are selected, then any other selected paths (explicit files, or
     // folders not in the current view). v0.9.34.
     const ordered = orderedFolderPaths();
-    const inOrder = ordered.filter(p => selectedPaths.has(p));
-    const rest = Array.from(selectedPaths).filter(p => !inOrder.includes(p));
+    const inOrder = ordered.filter(p => (fromSelectAll ? isSelected(p) : selectedPaths.has(p)));
+    const rest = Array.from(selectedPaths).filter(p => !inOrder.includes(p) && !(fromSelectAll && p.endsWith("/")));
     const paths = selectAllActive ? ordered : [...inOrder, ...rest];
     if (paths.length === 0) { toast(t("scanner:toasts.noSelection")); return; }
     if (!await confirm({
@@ -1040,31 +1045,9 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
     }
   };
 
-  // Pre-compute sorted folder prefixes for fast prefix matching
-  const selectedFolderPrefixes = useMemo(() => {
-    const prefixes: string[] = [];
-    for (const sp of selectedPaths) {
-      if (sp.endsWith("/")) prefixes.push(sp);
-    }
-    return prefixes.sort();
-  }, [selectedPaths]);
-
-  const isSelected = useCallback((path: string) => {
-    if (selectAllActive) return true;
-    if (selectedPaths.has(path)) return true;
-    // Binary search for parent folder prefix
-    if (selectedFolderPrefixes.length === 0) return false;
-    // Check if any prefix matches using bisect
-    let lo = 0, hi = selectedFolderPrefixes.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (selectedFolderPrefixes[mid] <= path) lo = mid + 1;
-      else hi = mid;
-    }
-    // Check the entry just before (the largest prefix <= path)
-    if (lo > 0 && path.startsWith(selectedFolderPrefixes[lo - 1])) return true;
-    return false;
-  }, [selectAllActive, selectedPaths, selectedFolderPrefixes]);
+  const isSelected = useCallback(
+    (path: string) => selectAllActive || covers(selectedPaths, path),
+    [selectAllActive, selectedPaths]);
 
   // Get all currently loaded and selected files
   const getSelectedFiles = (): ScannedFile[] => {
@@ -1127,7 +1110,7 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
   // it becomes the selection, and the action runs once it has (the handlers
   // read the selection). The selection it found comes back afterwards: the
   // actions clear it, so ignoring one title unticked every other one.
-  const [titleAction, setTitleAction] = useState<{ path: string; run: string; before: { paths: Set<string>; all: boolean } } | null>(null);
+  const [titleAction, setTitleAction] = useState<{ path: string; run: string; before: { paths: Set<string>; all: boolean; fromAll: boolean } } | null>(null);
   const titleActions: Record<string, () => unknown> = {
     queue: () => { handleAddToQueue(); setEstimateKeepsSelection(true); },
     detect: handleBulkDetectLanguages, rescan: handleBulkRescan,
@@ -1145,12 +1128,14 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
       if (done === true && ["ignore", "remove", "trash"].includes(run)) {
         // Ignored, removed or trashed: no longer ticked (it may have left the list).
         setSelectAllActive(false);
+        setFromSelectAll(before.all || before.fromAll);
         setSelectedPaths(before.all
-          ? selectAllExcept(path, folders, folder => loadedFiles.get(folder)?.map(f => f.file_path))
-          : new Set([...before.paths].filter(p => p !== path && !(path.endsWith("/") && p.startsWith(path)))));
+          ? selectAllExcept(path, folders, loadedFilePaths)
+          : untick(before.paths, path, folders, loadedFilePaths));
         return;
       }
       setSelectAllActive(before.all);
+      setFromSelectAll(before.fromAll);
       setSelectedPaths(before.paths);
     };
     Promise.resolve(titleActions[run]?.()).then(restore, () => restore(false));
@@ -1158,8 +1143,9 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
   }, [titleAction, selectedPaths, selectAllActive]);
   const titleMenu = (path: string, mediaType?: string | null) => {
     const item = (label: string, run: string, danger = false) => ({ label, danger, onSelect: () => {
-      setTitleAction({ path, run, before: { paths: selectedPaths, all: selectAllActive } });
+      setTitleAction({ path, run, before: { paths: selectedPaths, all: selectAllActive, fromAll: fromSelectAll } });
       setSelectAllActive(false);
+      setFromSelectAll(false);
       setSelectedPaths(new Set([path]));
     } });
     return [
@@ -1274,33 +1260,8 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
   // Count selected items — for folder paths, use the folder's file count from tree data
   const selectedCount = useMemo(() => {
     // The tree already reflects the whole filter (Advanced Search included).
-    if (selectAllActive) {
-      return folders.reduce((sum, f) => sum + f.file_count, 0);
-    }
-
-    let count = 0;
-    // Individual file selections
-    for (const p of selectedPaths) {
-      if (!p.endsWith("/")) count += 1;
-    }
-
-    // Folder selections
-    if (selectedFolderPrefixes.length > 0) {
-      for (const f of folders) {
-        const fp = f.path + "/";
-        let lo = 0, hi = selectedFolderPrefixes.length;
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          if (selectedFolderPrefixes[mid] <= fp) lo = mid + 1;
-          else hi = mid;
-        }
-        if (lo > 0 && fp.startsWith(selectedFolderPrefixes[lo - 1])) {
-          count += f.file_count;
-        }
-      }
-    }
-    return count;
-  }, [selectAllActive, selectedPaths, selectedFolderPrefixes, folders]);
+    return countFiles(selectAllActive ? new Set(["/"]) : selectedPaths, folders);
+  }, [selectAllActive, selectedPaths, folders]);
 
   // Server-computed stats for StatsCards
   const ss = serverStats?.summary;

@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo mode never hands out the API key, backups or download scripts; links in the in-app changelog only open http(s) addresses; scan progress and cancel files live in the data folder instead of fixed names in `/tmp`.
 
 ### Fixed
+- **Unticking titles after Select all works for every title**: from the second one on, a title in another media folder stayed ticked while others lost their ticks; and Ignore, Rename, Upgrade and Replace could then take every file in that media folder, the ones outside your filter included. They take exactly the ticked files now.
 - **HDR video is always encoded in 10-bit**: with Bit Depth on "Match source" or 8-bit, an 8-bit HDR10 file came out 8-bit and was refused after the whole encode ("lost its HDR in the encode"); the same with VideoToolbox.
 - **Add to Queue leaves out a disc it doesn't convert instead of queuing a clean-up that fails**: a disc's tracks go only by converting it, so one kept from converting (Cleanup only, Ignore, a rule, a conversion filter) became a clean-up that "can't run on a disc image"; the dialog's count agrees.
 - **Remote worker nodes get the same track check as the server**: a job that removes tracks is checked against the file (and worked out again if it changed) before a node gets it; nodes used the stored indices, so a file changed since its scan could lose the wrong tracks.
