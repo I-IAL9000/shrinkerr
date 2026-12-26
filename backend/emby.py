@@ -9,6 +9,7 @@ import httpx
 
 from backend.database import DB_PATH
 from backend.error_text import describe_error
+from backend.media_paths import item_folder
 
 
 # ── Settings ──
@@ -234,8 +235,7 @@ async def get_watch_status_folders() -> dict:
                     path = item.get("Path", "")
                     if path:
                         container_path = _reverse_translate_path(path, mapping)
-                        import os
-                        folder = os.path.dirname(container_path) + "/"
+                        folder = item_folder(item, container_path)
                         if folder not in watched_paths:
                             watched_paths.append(folder)
 
@@ -250,8 +250,7 @@ async def get_watch_status_folders() -> dict:
                     path = item.get("Path", "")
                     if path:
                         container_path = _reverse_translate_path(path, mapping)
-                        import os
-                        folder = os.path.dirname(container_path) + "/"
+                        folder = item_folder(item, container_path)
                         if folder not in unwatched_paths:
                             unwatched_paths.append(folder)
 
@@ -265,7 +264,6 @@ async def get_watch_activity() -> dict:
     """Each movie's and episode's folder → (last played, added), epoch seconds
     (v0.10.0, "Not watched in N months"), for the Emby user Shrinkerr reads
     as. Empty when Emby isn't set up; raises when it can't be read."""
-    import os
     from backend.watch_activity import iso_epoch, merge
     settings = await _get_emby_settings()
     url = settings.get("emby_url", "").rstrip("/")
@@ -287,7 +285,7 @@ async def get_watch_activity() -> dict:
     mapping = settings.get("emby_path_mapping", "")
     for item in resp.json().get("Items", []):
         if item.get("Path"):
-            merge(activity, os.path.dirname(_reverse_translate_path(item["Path"], mapping)),
+            merge(activity, item_folder(item, _reverse_translate_path(item["Path"], mapping)),
                   iso_epoch((item.get("UserData") or {}).get("LastPlayedDate")), iso_epoch(item.get("DateCreated")))
     return activity
 
@@ -408,9 +406,8 @@ async def _get_folders_by_filter(filter_type: str, filter_value: str) -> list:
                 for item in resp.json().get("Items", []):
                     path = item.get("Path", "")
                     if path:
-                        import os
                         container_path = _reverse_translate_path(path, mapping)
-                        folder = os.path.dirname(container_path) + "/"
+                        folder = item_folder(item, container_path)
                         if folder not in folders:
                             folders.append(folder)
     except Exception as exc:
@@ -427,7 +424,7 @@ async def sync_emby_metadata_cache() -> dict:
     Reuses the same cache table as Plex for unified rule resolution.
     Uses metadata_type values: 'emby_tag', 'genre', 'library', 'watch_status'
     """
-    from datetime import datetime, timezone
+    from datetime import datetime, timedelta, timezone
 
     await sync_watch_activity()  # (clears it when Emby is no longer set up)
     settings = await _get_emby_settings()
@@ -522,6 +519,13 @@ async def sync_emby_metadata_cache() -> dict:
                 "VALUES (?, ?, ?, ?)",
                 row,
             )
+        # Rows of what was just read that no server has given for a day go (a
+        # title lost its genre): only Plex's sync removed any, when set up.
+        day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        await db.executemany(
+            "DELETE FROM plex_metadata_cache WHERE metadata_type = ? AND metadata_value = ? AND synced_at < ?",
+            [(*pair, day_ago) for pair in {(row[1], row[2]) for row in rows_to_insert}],
+        )
         await db.commit()
     finally:
         await db.close()

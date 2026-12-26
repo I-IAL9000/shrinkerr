@@ -207,3 +207,16 @@ async def require_in_media_dirs(path: str, *, label: str = "Path") -> str:
             params={"label": label},
         )
     return resolved
+
+
+def item_folder(item: dict, path: str) -> str:
+    """The folder, ending in "/", of a Jellyfin / Emby item at `path` (its
+    Path, as Shrinkerr sees it). A show's Path is its own folder, and so is
+    that of a movie kept as a DVD or Blu-ray folder: the folder above holds
+    the whole library. Split over several discs, it's the first disc's."""
+    from backend.config import settings
+    path = path.rstrip("/")
+    is_file = os.path.splitext(path)[1].lower() in (*settings.video_extensions, ".iso")
+    if (item.get("IsFolder") or not is_file) and not item.get("PartCount"):
+        return path + "/"
+    return os.path.dirname(path) + "/"
