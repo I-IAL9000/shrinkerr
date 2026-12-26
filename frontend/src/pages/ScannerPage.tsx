@@ -600,8 +600,10 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
   // actions had none to send then, and did nothing. After unticking a few too:
   // what's left can hold a whole media folder, and these actions would take
   // every file in it, the ones outside the filter included.
-  const selectionPaths = async (): Promise<string[]> => {
-    if (selectAllActive || fromSelectAll) return (await fetchSelectionFiles()).map(f => f.file_path);
+  // `matching`: also for titles ticked one by one, whose folder the server
+  // takes whole — Rename, Upgrade and Replace, which change each file.
+  const selectionPaths = async (matching = false): Promise<string[]> => {
+    if (matching || selectAllActive || fromSelectAll) return (await fetchSelectionFiles()).map(f => f.file_path);
     if (!selectedPaths.size) toast(t("scanner:toasts.noSelection"));
     return Array.from(selectedPaths);
   };
@@ -796,11 +798,9 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
 
   const handleBulkArrAction = async (action: "replace" | "upgrade" | "missing") => {
 
-    // Pass the raw selection through — the backend now expands folder paths
-    // to their files via scan_results (for replace/upgrade) and resolves
-    // folder paths to the owning series via path-walking (for missing).
-    // No frontend tree-expansion required.
-    const paths = await selectionPaths();
+    // Replace and upgrade take the files matching the filter. Missing takes the
+    // raw selection: the backend resolves folder paths to the owning series.
+    const paths = await selectionPaths(action !== "missing");
     if (paths.length === 0) return;
 
     const labels = {
@@ -1100,8 +1100,7 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
   }), [encodingSettings]);
 
   const handleRename = async () => {
-    // Pass all selected paths (folder + file) — server expands folders
-    const paths = await selectionPaths();
+    const paths = await selectionPaths(true);
     if (paths.length === 0) return;
     setRenamePaths(paths);
   };

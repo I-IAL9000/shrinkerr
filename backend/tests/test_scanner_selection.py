@@ -103,4 +103,20 @@ def test_what_is_left_of_select_all_acts_on_the_filters_files():
     the folder, whatever the filter."""
     page = (ROOT / "frontend/src/pages/ScannerPage.tsx").read_text()
     paths = page.split("const selectionPaths = async")[1].split("\n  };")[0]
-    assert "if (selectAllActive || fromSelectAll) return (await fetchSelectionFiles()).map(f => f.file_path);" in paths
+    assert "selectAllActive || fromSelectAll) return (await fetchSelectionFiles()).map(f => f.file_path);" in paths
+
+
+def test_titles_ticked_under_a_filter_act_on_the_files_matching_it():
+    """Rename, Upgrade and Replace got a ticked title's folder, and the server
+    took every file in it: Replace asked about "1 file" and deleted them all.
+    Ignore still takes the title itself, so its new files are ignored too, and
+    Search missing works on the whole series."""
+    page = (ROOT / "frontend/src/pages/ScannerPage.tsx").read_text()
+    paths = page.split("const selectionPaths = async")[1].split("\n  };")[0]
+    assert "if (matching || selectAllActive || fromSelectAll) return (await fetchSelectionFiles())" in paths
+    arr = page.split("const handleBulkArrAction = async")[1].split("\n  };")[0]
+    assert 'const paths = await selectionPaths(action !== "missing");' in arr
+    rename = page.split("const handleRename = async")[1].split("\n  };")[0]
+    assert "const paths = await selectionPaths(true);" in rename
+    ignore = page.split("const handleBulkIgnore = async")[1].split("\n  };")[0]
+    assert "const paths = await selectionPaths();" in ignore
