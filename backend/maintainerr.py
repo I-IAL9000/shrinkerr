@@ -6,7 +6,6 @@ GET /api/collections/media?collectionId=N each one's items. An item's
 mediaServerId (plexId before Maintainerr 3) is a Plex rating key or a
 Jellyfin item id — resolved here to the title's folder through Plex /
 Jellyfin, and stored in maintainerr_media."""
-import os
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
@@ -43,28 +42,32 @@ async def fetch_collections(client: httpx.AsyncClient, url: str) -> list[tuple[s
 
 async def _plex_folders(client: httpx.AsyncClient, ids: list[str]) -> list[str]:
     """Each Plex rating key's folders, as this container sees them."""
-    from backend.plex import _get_plex_settings, _item_folders, _reverse_translate_path
+    from backend.plex import _get_plex_settings, _item_folders, _library_roots, get_plex_libraries
     url, token, mapping = await _get_plex_settings()
     if not url or not token:
         raise RuntimeError("Plex isn't set up")
+    roots = await _library_roots(await get_plex_libraries(url, token), mapping)
     folders: list[str] = []
     for i in range(0, len(ids), _BATCH):
         resp = await client.get(f"{url.rstrip('/')}/library/metadata/{','.join(ids[i:i + _BATCH])}",
                                 headers={"X-Plex-Token": token, "Accept": "application/xml"})
         resp.raise_for_status()
         for item in ET.fromstring(resp.text):
-            folders += [_reverse_translate_path(f, mapping) for f in _item_folders(item)]
+            folders += _item_folders(item, mapping, roots)
     return folders
 
 
 async def _jellyfin_folders(client: httpx.AsyncClient, ids: list[str]) -> list[str]:
     """Each Jellyfin item's folder: a show's own, a movie file's parent."""
     from backend import jellyfin
+    from backend.media_paths import item_folder
     s = await jellyfin._get_jellyfin_settings()
     url, key = (s.get("jellyfin_url") or "").rstrip("/"), s.get("jellyfin_api_key") or ""
     user = await jellyfin._get_user_id(url, key, s.get("jellyfin_user_id", "")) if url and key else ""
     if not user:
         raise RuntimeError("Jellyfin isn't set up")
+    mapping = s.get("jellyfin_path_mapping", "")
+    roots = await jellyfin._library_roots(url, key, mapping)
     folders: list[str] = []
     for i in range(0, len(ids), _BATCH):
         resp = await client.get(f"{url}/Users/{user}/Items",
@@ -72,10 +75,8 @@ async def _jellyfin_folders(client: httpx.AsyncClient, ids: list[str]) -> list[s
                                 headers=jellyfin._headers(key))
         resp.raise_for_status()
         for item in resp.json().get("Items", []):
-            path = jellyfin._reverse_translate_path(item.get("Path") or "", s.get("jellyfin_path_mapping", ""))
-            if path:
-                folders.append(path if item.get("Type") in ("Series", "Season", "Folder", "BoxSet")
-                               or not os.path.splitext(path)[1] else os.path.dirname(path))
+            if item.get("Path"):
+                folders.append(item_folder(item, jellyfin._reverse_translate_path(item["Path"], mapping), roots))
     return folders
 
 
@@ -93,7 +94,7 @@ async def sync_maintainerr() -> int | None:
                     continue
                 resolve = _jellyfin_folders if server == "jellyfin" else _plex_folders
                 for folder in await resolve(client, ids):
-                    rows.append((folder.rstrip("/") + "/", title, now))
+                    rows.append((folder, title, now))
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("PRAGMA busy_timeout=30000")
         await db.execute("DELETE FROM maintainerr_media")
@@ -106,7 +107,7 @@ async def sync_maintainerr() -> int | None:
 
 
 async def leaving_folders(db) -> list[str]:
-    """The stored folders (trailing slash)."""
+    """The stored folders, ending in "/", and files (media_paths.title_path)."""
     async with db.execute("SELECT folder_path FROM maintainerr_media") as cur:
         return [r[0] for r in await cur.fetchall()]
 

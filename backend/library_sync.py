@@ -15,6 +15,28 @@ INTERVAL = 3 * 3600      # seconds between reads
 _lock = asyncio.Lock()   # one read at a time: the loop's or a scan's
 
 
+async def store_metadata(server: str, rows: list[tuple[str, str, str]], kept) -> None:
+    """Replace what `server` gave before with `rows`: (title_path, type,
+    value). `kept`(type, value) is what it couldn't be asked now: that stays.
+    Rows from before each one's server was saved ("") count as its own."""
+    from datetime import datetime, timezone
+    from backend.database import connect_db
+    now = datetime.now(timezone.utc).isoformat()
+    db = await connect_db()
+    try:
+        async with db.execute("SELECT DISTINCT metadata_type, metadata_value FROM plex_metadata_cache "
+                              "WHERE server IN (?, '')", (server,)) as cur:
+            gone = [tuple(r) for r in await cur.fetchall() if not kept(*r)]
+        await db.executemany("DELETE FROM plex_metadata_cache WHERE server IN (?, '') "
+                             "AND metadata_type = ? AND metadata_value = ?", [(server, *pair) for pair in gone])
+        await db.executemany("INSERT OR REPLACE INTO plex_metadata_cache (folder_path, metadata_type, "
+                             "metadata_value, synced_at, server) VALUES (?, ?, ?, ?, ?)",
+                             [(*row, now, server) for row in rows])
+        await db.commit()
+    finally:
+        await db.close()
+
+
 async def sync_all() -> None:
     """Read them all; each one on its own (one that fails or isn't set up
     leaves the rest)."""
@@ -27,9 +49,7 @@ async def sync_all() -> None:
                       f"{result.get('unwatched', 0)} unwatched", flush=True)
         except Exception as exc:
             print(f"[SYNC] Plex sync skipped: {exc}", flush=True)
-        # The Plex sync replaces the genre / library / watch rows Jellyfin and
-        # Emby share with it: theirs come after. Both return at once when not
-        # configured.
+        # (both return at once when not configured)
         try:
             from backend.jellyfin import sync_jellyfin_metadata_cache
             await sync_jellyfin_metadata_cache()

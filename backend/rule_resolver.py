@@ -612,7 +612,9 @@ async def resolve_rules_for_batch(file_paths: list[str], extra_context: dict | N
         # Load plex_metadata_cache entries only if needed
         # All types use prefix matching: a file in /media/Show/Season 1/
         # should match a cache entry for /media/Show/ (the show-level folder from Plex)
+        # A film loose in a library's folder has its own (media_paths.title_path).
         folder_metadata: dict[str, list[tuple[str, str]]] = {}
+        cache_by_folder: dict[str, list[tuple[str, str]]] = {}
         if has_plex_rules and unique_folders:
             async with db.execute(
                 "SELECT folder_path, metadata_type, metadata_value FROM plex_metadata_cache"
@@ -620,7 +622,6 @@ async def resolve_rules_for_batch(file_paths: list[str], extra_context: dict | N
                 all_cache = await cur.fetchall()
 
             # Build a dict of cache_folder -> [(type, value), ...]
-            cache_by_folder: dict[str, list[tuple[str, str]]] = {}
             for entry in all_cache:
                 cf = entry["folder_path"]
                 if cf not in cache_by_folder:
@@ -647,7 +648,7 @@ async def resolve_rules_for_batch(file_paths: list[str], extra_context: dict | N
         for fp in file_paths:
             scan_row = scan_data.get(fp, {})
             folder = folder_map.get(fp, "")
-            meta = folder_metadata.get(folder, [])
+            meta = folder_metadata.get(folder, []) + cache_by_folder.get(fp, [])
 
             matched = None
             trace = []

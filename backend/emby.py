@@ -9,7 +9,7 @@ import httpx
 
 from backend.database import DB_PATH
 from backend.error_text import describe_error
-from backend.media_paths import item_folder
+from backend.media_paths import item_folder, title_roots
 
 
 # ── Settings ──
@@ -107,6 +107,19 @@ async def test_emby_connection() -> dict:
 
 # ── Libraries ──
 
+async def _fetch_libraries(url: str, api_key: str) -> list[dict]:
+    """Every Emby library with its folders; raises when they can't be read."""
+    async with httpx.AsyncClient(timeout=10) as client:
+        resp = await client.get(f"{url}/Library/VirtualFolders", headers=_headers(api_key))
+        resp.raise_for_status()
+        return [{
+            "id": f.get("ItemId", ""),
+            "title": f.get("Name", ""),
+            "type": f.get("CollectionType", "unknown"),
+            "paths": f.get("Locations", []),
+        } for f in resp.json()]
+
+
 async def get_emby_libraries(url: str = None, api_key: str = None) -> list:
     """Fetch all Emby library folders."""
     if not url or not api_key:
@@ -117,22 +130,15 @@ async def get_emby_libraries(url: str = None, api_key: str = None) -> list:
         return []
 
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(f"{url}/Library/VirtualFolders", headers=_headers(api_key))
-            if resp.status_code != 200:
-                return []
-            folders = resp.json()
-            libs = []
-            for f in folders:
-                libs.append({
-                    "id": f.get("ItemId", ""),
-                    "title": f.get("Name", ""),
-                    "type": f.get("CollectionType", "unknown"),
-                    "paths": f.get("Locations", []),
-                })
-            return libs
+        return await _fetch_libraries(url, api_key)
     except Exception:
         return []
+
+
+async def _library_roots(url: str, api_key: str, mapping: str) -> frozenset[str]:
+    """The libraries' folders, for item_folder."""
+    return await title_roots(_reverse_translate_path(p, mapping)
+                             for lib in await _fetch_libraries(url, api_key) for p in lib["paths"])
 
 
 _USER_ID_RE = re.compile(r"^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
@@ -207,57 +213,32 @@ async def get_watch_status_folders() -> dict:
     api_key = settings.get("emby_api_key", "")
     user_id = await _get_user_id(url, api_key, settings.get("emby_user_id", ""))
     mapping = settings.get("emby_path_mapping", "")
-    if not url or not api_key or not user_id:
+    if not url or not api_key:
         return {"watched": [], "unwatched": []}
+    if not user_id:
+        raise RuntimeError("no Emby user")
 
-    watched_paths = []
-    unwatched_paths = []
-
-    try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            # Get all items with played status
-            params = {
-                "userId": user_id,
-                "Recursive": "true",
-                "IncludeItemTypes": "Movie,Episode",
-                "Fields": "Path,MediaSources",
-                "Limit": "100000",
-            }
-
-            # Watched items
+    roots = await _library_roots(url, api_key, mapping)
+    found = {}
+    async with httpx.AsyncClient(timeout=30) as client:
+        for status, played in (("watched", "true"), ("unwatched", "false")):
             resp = await client.get(
                 f"{url}/Users/{user_id}/Items",
-                params={**params, "IsPlayed": "true"},
+                params={
+                    "userId": user_id,
+                    "Recursive": "true",
+                    "IncludeItemTypes": "Movie,Episode",
+                    "Fields": "Path,MediaSources",
+                    "Limit": "100000",
+                    "IsPlayed": played,
+                },
                 headers=_headers(api_key),
             )
-            if resp.status_code == 200:
-                for item in resp.json().get("Items", []):
-                    path = item.get("Path", "")
-                    if path:
-                        container_path = _reverse_translate_path(path, mapping)
-                        folder = item_folder(item, container_path)
-                        if folder not in watched_paths:
-                            watched_paths.append(folder)
-
-            # Unwatched items
-            resp = await client.get(
-                f"{url}/Users/{user_id}/Items",
-                params={**params, "IsPlayed": "false"},
-                headers=_headers(api_key),
-            )
-            if resp.status_code == 200:
-                for item in resp.json().get("Items", []):
-                    path = item.get("Path", "")
-                    if path:
-                        container_path = _reverse_translate_path(path, mapping)
-                        folder = item_folder(item, container_path)
-                        if folder not in unwatched_paths:
-                            unwatched_paths.append(folder)
-
-    except Exception as exc:
-        print(f"[EMBY] Watch status fetch failed: {describe_error(exc)}", flush=True)
-
-    return {"watched": watched_paths, "unwatched": unwatched_paths}
+            resp.raise_for_status()
+            found[status] = list(dict.fromkeys(
+                item_folder(item, _reverse_translate_path(item["Path"], mapping), roots)
+                for item in resp.json().get("Items", []) if item.get("Path")))
+    return found
 
 
 async def get_watch_activity() -> dict:
@@ -273,6 +254,8 @@ async def get_watch_activity() -> dict:
     user_id = await _get_user_id(url, api_key, settings.get("emby_user_id", ""))
     if not user_id:
         raise RuntimeError("no Emby user")
+    mapping = settings.get("emby_path_mapping", "")
+    roots = await _library_roots(url, api_key, mapping)
     async with httpx.AsyncClient(timeout=120) as client:
         resp = await client.get(
             f"{url}/Users/{user_id}/Items",
@@ -282,10 +265,9 @@ async def get_watch_activity() -> dict:
         )
         resp.raise_for_status()
     activity: dict = {}
-    mapping = settings.get("emby_path_mapping", "")
     for item in resp.json().get("Items", []):
         if item.get("Path"):
-            merge(activity, item_folder(item, _reverse_translate_path(item["Path"], mapping)),
+            merge(activity, item_folder(item, _reverse_translate_path(item["Path"], mapping), roots),
                   iso_epoch((item.get("UserData") or {}).get("LastPlayedDate")), iso_epoch(item.get("DateCreated")))
     return activity
 
@@ -358,24 +340,9 @@ async def get_folders_by_tag(tag: str) -> list:
     return await _get_folders_by_filter("Tags", tag)
 
 
-async def get_folders_by_library(library_name: str) -> list:
-    """Get all folder paths in a specific library."""
-    settings = await _get_emby_settings()
-    url = settings.get("emby_url", "").rstrip("/")
-    api_key = settings.get("emby_api_key", "")
-    mapping = settings.get("emby_path_mapping", "")
-    if not url or not api_key:
-        return []
-
-    libs = await get_emby_libraries(url, api_key)
-    for lib in libs:
-        if lib["title"].lower() == library_name.lower():
-            return [_reverse_translate_path(p, mapping) + "/" for p in lib.get("paths", [])]
-    return []
-
-
 async def _get_folders_by_filter(filter_type: str, filter_value: str) -> list:
-    """Generic folder fetcher — get container paths for items matching an Emby filter."""
+    """Generic folder fetcher — get container paths for items matching an Emby filter.
+    Raises when they can't be read."""
     settings = await _get_emby_settings()
     url = settings.get("emby_url", "").rstrip("/")
     api_key = settings.get("emby_api_key", "")
@@ -384,36 +351,26 @@ async def _get_folders_by_filter(filter_type: str, filter_value: str) -> list:
     if not url or not api_key:
         return []
 
-    folders = []
-    try:
-        async with httpx.AsyncClient(timeout=20) as client:
-            params = {
-                "Recursive": "true",
-                "IncludeItemTypes": "Movie,Series",
-                "Fields": "Path",
-                filter_type: filter_value,
-                "Limit": "100000",
-            }
-            if user_id:
-                params["userId"] = user_id
+    roots = await _library_roots(url, api_key, mapping)
+    async with httpx.AsyncClient(timeout=20) as client:
+        params = {
+            "Recursive": "true",
+            "IncludeItemTypes": "Movie,Series",
+            "Fields": "Path",
+            filter_type: filter_value,
+            "Limit": "100000",
+        }
+        if user_id:
+            params["userId"] = user_id
 
-            resp = await client.get(
-                f"{url}/Items",
-                params=params,
-                headers=_headers(api_key),
-            )
-            if resp.status_code == 200:
-                for item in resp.json().get("Items", []):
-                    path = item.get("Path", "")
-                    if path:
-                        container_path = _reverse_translate_path(path, mapping)
-                        folder = item_folder(item, container_path)
-                        if folder not in folders:
-                            folders.append(folder)
-    except Exception as exc:
-        print(f"[EMBY] Filter fetch ({filter_type}={filter_value}) failed: {describe_error(exc)}", flush=True)
-
-    return folders
+        resp = await client.get(
+            f"{url}/Items",
+            params=params,
+            headers=_headers(api_key),
+        )
+        resp.raise_for_status()
+    return list(dict.fromkeys(item_folder(item, _reverse_translate_path(item["Path"], mapping), roots)
+                              for item in resp.json().get("Items", []) if item.get("Path")))
 
 
 # ── Metadata Cache Sync ──
@@ -423,8 +380,10 @@ async def sync_emby_metadata_cache() -> dict:
 
     Reuses the same cache table as Plex for unified rule resolution.
     Uses metadata_type values: 'emby_tag', 'genre', 'library', 'watch_status'
+    What can't be read stays as it was saved; raises when Emby can't be reached.
     """
-    from datetime import datetime, timedelta, timezone
+    from collections import Counter
+    from backend.library_sync import store_metadata
 
     await sync_watch_activity()  # (clears it when Emby is no longer set up)
     settings = await _get_emby_settings()
@@ -468,74 +427,39 @@ async def sync_emby_metadata_cache() -> dict:
             elif ct == "emby_watched":
                 need_watch = True
 
-    now = datetime.now(timezone.utc).isoformat()
-    rows_to_insert = []
-    tags_synced = 0
-    genres_synced = 0
-    libraries_synced = 0
-    watch_synced = 0
+    mapping = settings.get("emby_path_mapping", "")
+    rows: list[tuple[str, str, str]] = []  # (title_path, metadata_type, metadata_value)
+    rows += [(_reverse_translate_path(p, mapping) + "/", "library", name)
+             for lib in await _fetch_libraries(url, api_key) for name in needed_libraries
+             if lib["title"].lower() == name.lower() for p in lib["paths"]]
 
-    # Fetch tag folders
-    for tag in needed_tags:
-        folders = await get_folders_by_tag(tag)
-        for folder in folders:
-            rows_to_insert.append((folder, "emby_tag", tag, now))
-            tags_synced += 1
+    failed: set[tuple[str, str]] = set()
+    for kind, values, read in (("emby_tag", needed_tags, get_folders_by_tag), ("genre", needed_genres, get_folders_by_genre)):
+        for value in values:
+            try:
+                rows += [(folder, kind, value) for folder in await read(value)]
+            except Exception as exc:
+                failed.add((kind, value))
+                print(f"[EMBY] {kind} {value!r} couldn't be read, kept as it was: {describe_error(exc)}", flush=True)
 
-    # Fetch genre folders
-    for genre in needed_genres:
-        folders = await get_folders_by_genre(genre)
-        for folder in folders:
-            rows_to_insert.append((folder, "genre", genre, now))
-            genres_synced += 1
-
-    # Fetch library folders
-    for lib_name in needed_libraries:
-        folders = await get_folders_by_library(lib_name)
-        for folder in folders:
-            rows_to_insert.append((folder, "library", lib_name, now))
-            libraries_synced += 1
-
-    # Fetch watch status
     if need_watch:
-        watch = await get_watch_status_folders()
-        for folder in watch.get("watched", []):
-            rows_to_insert.append((folder, "watch_status", "watched", now))
-            watch_synced += 1
-        for folder in watch.get("unwatched", []):
-            rows_to_insert.append((folder, "watch_status", "unwatched", now))
-            watch_synced += 1
+        try:
+            for status, folders in (await get_watch_status_folders()).items():
+                rows += [(folder, "watch_status", status) for folder in folders]
+        except Exception as exc:
+            failed |= {("watch_status", "watched"), ("watch_status", "unwatched")}
+            print(f"[EMBY] Watch status couldn't be read, kept as it was: {describe_error(exc)}", flush=True)
 
-    # Write to cache (append to existing Plex cache — don't delete Plex entries)
-    db = await aiosqlite.connect(DB_PATH)
-    try:
-        # Clear only Emby-sourced entries
-        await db.execute("DELETE FROM plex_metadata_cache WHERE metadata_type = 'emby_tag'")
-        # Clear genre/library/watch entries that will be re-synced
-        # (Plex and Emby both contribute to these — we append both)
-        for row in rows_to_insert:
-            await db.execute(
-                "INSERT OR REPLACE INTO plex_metadata_cache (folder_path, metadata_type, metadata_value, synced_at) "
-                "VALUES (?, ?, ?, ?)",
-                row,
-            )
-        # Rows of what was just read that no server has given for a day go (a
-        # title lost its genre): only Plex's sync removed any, when set up.
-        day_ago = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
-        await db.executemany(
-            "DELETE FROM plex_metadata_cache WHERE metadata_type = ? AND metadata_value = ? AND synced_at < ?",
-            [(*pair, day_ago) for pair in {(row[1], row[2]) for row in rows_to_insert}],
-        )
-        await db.commit()
-    finally:
-        await db.close()
+    await store_metadata("emby", rows, lambda kind, value: (kind, value) in failed)
 
-    print(f"[EMBY] Metadata sync: {tags_synced} tags, {genres_synced} genres, {libraries_synced} libraries, {watch_synced} watch", flush=True)
+    synced = Counter(kind for _, kind, _ in rows)
+    print(f"[EMBY] Metadata sync: {synced['emby_tag']} tags, {synced['genre']} genres, "
+          f"{synced['library']} libraries, {synced['watch_status']} watch", flush=True)
     return {
-        "tags_synced": tags_synced,
-        "genres_synced": genres_synced,
-        "libraries_synced": libraries_synced,
-        "watch_synced": watch_synced,
+        "tags_synced": synced["emby_tag"],
+        "genres_synced": synced["genre"],
+        "libraries_synced": synced["library"],
+        "watch_synced": synced["watch_status"],
     }
 
 

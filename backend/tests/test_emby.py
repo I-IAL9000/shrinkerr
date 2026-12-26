@@ -53,7 +53,7 @@ async def test_emby_connection_success():
         if "/System/Info" in url:
             return httpx.Response(200, json=system_info)
         if "/Library/VirtualFolders" in url:
-            return httpx.Response(200, json=libraries)
+            return httpx.Response(200, json=libraries, request=httpx.Request("GET", url))
         raise AssertionError(f"unexpected URL: {url}")
 
     with patch("backend.emby._get_emby_settings", new=AsyncMock(return_value=settings)):

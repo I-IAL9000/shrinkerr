@@ -21,6 +21,7 @@ import asyncio
 import os
 import time
 from pathlib import Path
+from typing import Iterable
 
 import aiosqlite
 
@@ -209,14 +210,29 @@ async def require_in_media_dirs(path: str, *, label: str = "Path") -> str:
     return resolved
 
 
-def item_folder(item: dict, path: str) -> str:
-    """The folder, ending in "/", of a Jellyfin / Emby item at `path` (its
-    Path, as Shrinkerr sees it). A show's Path is its own folder, and so is
-    that of a movie kept as a DVD or Blu-ray folder: the folder above holds
-    the whole library. Split over several discs, it's the first disc's."""
+async def title_roots(library_paths: Iterable[str]) -> frozenset[str]:
+    """A media server's library folders (as Shrinkerr sees them) and the
+    media folders, for title_path."""
+    return frozenset(p.rstrip("/") for p in (*library_paths, *await load_media_dirs()))
+
+
+def title_path(file_path: str, roots: frozenset[str]) -> str:
+    """What stands for the title a media server's file belongs to: its folder,
+    ending in "/". One loose in a library's folder (`roots`) is only itself:
+    that folder holds every other title too. So is a path that isn't one here
+    (a Windows server's, not mapped): "/" would hold every file."""
+    folder = os.path.dirname(file_path)
+    return file_path if not folder or folder in roots else folder + "/"
+
+
+def item_folder(item: dict, path: str, roots: frozenset[str]) -> str:
+    """title_path of a Jellyfin / Emby item at `path` (its Path, as Shrinkerr
+    sees it). A show's Path is its own folder, and so is that of a movie kept
+    as a DVD or Blu-ray folder: the folder above holds the whole library.
+    Split over several discs, it's the first disc's."""
     from backend.config import settings
     path = path.rstrip("/")
     is_file = os.path.splitext(path)[1].lower() in (*settings.video_extensions, ".iso")
     if (item.get("IsFolder") or not is_file) and not item.get("PartCount"):
         return path + "/"
-    return os.path.dirname(path) + "/"
+    return title_path(path, roots)

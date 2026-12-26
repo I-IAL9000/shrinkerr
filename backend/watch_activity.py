@@ -13,9 +13,8 @@ from backend.database import DB_PATH
 
 
 def merge(activity: dict, folder: str, last_viewed: int | None, added: int | None) -> None:
-    """Fold one item into `activity` (folder → (last viewed, added), epoch
+    """Fold one item into `activity` (title_path → (last viewed, added), epoch
     seconds): the latest play, the earliest add."""
-    folder = folder.rstrip("/") + "/"
     old_last, old_added = activity.get(folder, (None, None))
     activity[folder] = (max(filter(None, (old_last, last_viewed)), default=None),
                         min(filter(None, (old_added, added)), default=None))

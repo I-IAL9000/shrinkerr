@@ -10,7 +10,9 @@ import backend.watch_activity as watch_activity
 
 @pytest.fixture
 def db(test_db, monkeypatch):
+    import backend.media_paths as media_paths
     monkeypatch.setattr(watch_activity, "DB_PATH", test_db)
+    monkeypatch.setattr(media_paths, "DB_PATH", test_db)
     return test_db
 
 
@@ -39,7 +41,7 @@ PLEX_SHOWS = """<MediaContainer>
 
 
 @pytest.mark.asyncio
-async def test_plex_movies_and_shows(monkeypatch):
+async def test_plex_movies_and_shows(db, monkeypatch):
     import backend.plex as plex
 
     async def settings():
@@ -66,7 +68,7 @@ async def test_plex_movies_and_shows(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("server", ["jellyfin", "emby"])
-async def test_jellyfin_and_emby_items(monkeypatch, server):
+async def test_jellyfin_and_emby_items(db, monkeypatch, server):
     import importlib
     mod = importlib.import_module(f"backend.{server}")
 
@@ -76,6 +78,8 @@ async def test_jellyfin_and_emby_items(monkeypatch, server):
     monkeypatch.setattr(mod, f"_get_{server}_settings", settings)
 
     def handler(request):
+        if request.url.path == "/Library/VirtualFolders":
+            return httpx.Response(200, json=[{"Name": "TV", "Locations": ["/srv/TV"]}])
         assert request.url.path == "/Users/u1/Items"
         assert request.url.params["IncludeItemTypes"] == "Movie,Episode"
         return httpx.Response(200, json={"Items": [

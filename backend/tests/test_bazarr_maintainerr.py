@@ -131,6 +131,9 @@ def maintainerr(env, monkeypatch):
                                              {"id": 2, "title": "Off", "isActive": False}])
         if url == "http://maintainerr:6246/api/collections/media?collectionId=1":
             return httpx.Response(200, json=[{"mediaServerId": "11"}, {"plexId": 22}])  # 22: before Maintainerr 3
+        if url == "http://plex/library/sections":
+            return httpx.Response(200, text='<M><Directory key="1" type="movie"><Location path="/data/movies"/>'
+                                            '</Directory></M>')
         if url == "http://plex/library/metadata/11,22":
             return httpx.Response(200, text=PLEX_ITEMS)
         return httpx.Response(404)
@@ -200,8 +203,13 @@ async def test_jellyfin_collections(env, monkeypatch):
     monkeypatch.setattr(jellyfin, "_get_jellyfin_settings", settings)
 
     def handler(request):
+        if request.url.path == "/Library/VirtualFolders":
+            return httpx.Response(200, json=[{"Name": "Films", "Locations": ["/jf/Movies"]}])
         assert request.url.params["Ids"] == "a,b"
-        return httpx.Response(200, json={"Items": [{"Type": "Movie", "Path": "/jf/Movies/Film/film.mkv"},
-                                                   {"Type": "Series", "Path": "/jf/TV/Show"}]})
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        assert await _jellyfin_folders(client, ["a", "b"]) == ["/m/Movies/Film", "/m/TV/Show"]
+        return httpx.Response(200, json={"Items": [
+            {"Type": "Movie", "IsFolder": False, "Path": "/jf/Movies/Film/film.mkv"},
+            {"Type": "Series", "IsFolder": True, "Path": "/jf/TV/Show"}]})
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler)))
+    async with httpx.AsyncClient() as client:
+        assert await _jellyfin_folders(client, ["a", "b"]) == ["/m/Movies/Film/", "/m/TV/Show/"]

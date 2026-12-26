@@ -2104,7 +2104,7 @@ async def _title_metadata(db) -> tuple[dict, dict, dict, dict]:
             "WHERE metadata_type IN ('genre', 'label')"
         ) as cur:
             for r in await cur.fetchall():
-                folder = (r["folder_path"] or "").rstrip("/") + "/"
+                folder = r["folder_path"]
                 value = (r["metadata_value"] or "").strip()
                 if r["metadata_type"] == "genre":
                     genres.setdefault(folder, set()).add(value.lower())

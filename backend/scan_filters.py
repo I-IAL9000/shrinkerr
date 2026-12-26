@@ -114,6 +114,16 @@ def watch_status(fp: str, ctx: dict) -> Optional[str]:
 _MONTH = 30.44 * 86400
 
 
+def _itself_and_folders(fp: str) -> Iterable[str]:
+    """What a media server's values for a file are kept under
+    (media_paths.title_path): the file itself, loose in a library's folder,
+    or a folder it is in."""
+    yield fp
+    while "/" in fp.rstrip("/"):
+        fp = fp.rstrip("/").rsplit("/", 1)[0] + "/"
+        yield fp
+
+
 def row_last_watched(row: dict, ctx: dict) -> Optional[float]:
     """When a media server last played the title — or added it, if it never
     has — in epoch seconds (v0.10.0); None when no server has it. The
@@ -121,9 +131,7 @@ def row_last_watched(row: dict, ctx: dict) -> Optional[float]:
     if "_watched_at" not in row:
         activity = ctx.get("watch_activity") or {}
         found, last, added = False, None, None
-        path = row["file_path"]
-        while activity and "/" in path.rstrip("/"):
-            path = path.rstrip("/").rsplit("/", 1)[0] + "/"
+        for path in _itself_and_folders(row["file_path"]) if activity else ():
             if path in activity:
                 found = True
                 hit_last, hit_added = activity[path]
@@ -335,14 +343,9 @@ def _folder_year(folder: str) -> Optional[str]:
 
 
 def _server_values(fp: str, by_folder: dict[str, set]) -> set:
-    """A media server's values (genres, labels) for the folders a file is in
-    (by_folder: folder/ -> its values)."""
-    found: set = set()
-    path = fp
-    while "/" in path.rstrip("/"):
-        path = path.rstrip("/").rsplit("/", 1)[0] + "/"
-        found |= by_folder.get(path, set())
-    return found
+    """A media server's values (genres, labels) for a file and the folders it
+    is in (by_folder: title_path -> its values)."""
+    return set().union(*(by_folder.get(path, ()) for path in _itself_and_folders(fp)))
 
 
 def row_title(row: dict, ctx: dict) -> dict:
@@ -507,7 +510,7 @@ _NEEDS_TIMED = "needs_conversion != 0 AND duration > 0"
 # Bump when a Python predicate or a helper / constant it relies on changes
 # (is_ignored_path, classify_type, hdr_kind, row_last_watched, LOW_BITRATE...):
 # a saved filter index is rebuilt. A change to a filter's SQL is noticed on its own.
-FILTERS_VERSION = 3  # 3: ignored folders inside one another (outermost)
+FILTERS_VERSION = 4  # 4: a media server's values for a file itself (_itself_and_folders)
 
 _FILTER_LIST = [
     # Status. Each section of the filter bar is one group (v0.10.0): ticking
@@ -680,7 +683,7 @@ PY_COLUMNS = ("file_path, file_size, duration, needs_conversion, converted, hdr_
 # A track's field is read once, in SQL (_track_text), by the index and the
 # lists alike; Python only folds that text, so the two can't disagree.
 
-FACETS_VERSION = 7  # bump when a facet's normalize / values changes
+FACETS_VERSION = 8  # bump when a facet's normalize / values changes
 
 _ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 

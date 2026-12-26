@@ -74,17 +74,21 @@ async def test_every_plex_label_is_synced(test_db, monkeypatch):
     async def nothing(*a, **k):
         return None
 
-    async def options():
-        return {"labels": ["Keep 4K", "Kids"], "collections": [], "libraries": []}
+    async def libraries(url, token):
+        return [{"id": "1", "title": "Films", "type": "movie", "paths": ["/m"]}]
+
+    async def labels(client, url, token, lib):
+        return {"Keep 4K", "Kids"}
 
     async def folders(label):
-        return {"Keep 4K": ["/m/Heat (1995)"], "Kids": ["/m/Up (2009)/"]}[label]
+        return {"Keep 4K": ["/m/Heat (1995)/"], "Kids": ["/m/Up (2009)/"]}[label]
 
     async def watch():
         return {"watched": [], "unwatched": []}
     monkeypatch.setattr(plex, "_get_plex_settings", settings)
     monkeypatch.setattr(plex, "sync_watch_activity", nothing)
-    monkeypatch.setattr(plex, "get_available_plex_options", options)
+    monkeypatch.setattr(plex, "get_plex_libraries", libraries)
+    monkeypatch.setattr(plex, "_library_labels", labels)
     monkeypatch.setattr(plex, "get_folders_by_label", folders)
     monkeypatch.setattr(plex, "get_watch_status_folders", watch)
     assert (await plex.sync_plex_metadata_cache())["labels_synced"] == 2  # no rule asks for either

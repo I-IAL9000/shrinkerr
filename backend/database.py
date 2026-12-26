@@ -354,9 +354,20 @@ async def init_db():
                 metadata_type TEXT NOT NULL,
                 metadata_value TEXT NOT NULL,
                 synced_at TEXT NOT NULL,
+                server TEXT NOT NULL DEFAULT '',
                 UNIQUE(folder_path, metadata_type, metadata_value)
             );
         """)
+        # Migration: whose row it is ("plex", "jellyfin", "emby"; "": not known,
+        # one saved before), so each server's sync replaces its own (v0.10.0).
+        try:
+            await db.execute("ALTER TABLE plex_metadata_cache ADD COLUMN server TEXT NOT NULL DEFAULT ''")
+            await db.execute(
+                "UPDATE plex_metadata_cache SET server = CASE metadata_type WHEN 'jellyfin_tag' THEN 'jellyfin' "
+                "WHEN 'emby_tag' THEN 'emby' ELSE 'plex' END "
+                "WHERE metadata_type IN ('label', 'collection', 'jellyfin_tag', 'emby_tag')")
+        except Exception:
+            pass  # Column already exists
         # Migration: add original_size column to jobs if missing
         try:
             await db.execute("ALTER TABLE jobs ADD COLUMN original_size INTEGER DEFAULT 0")
