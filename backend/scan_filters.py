@@ -59,6 +59,17 @@ class Filter:
 AUTO_IGNORE_REASONS = ("no_savings", "conversion_larger", "video_kept")
 
 
+def outermost(folders: Iterable[str]) -> list[str]:
+    """The folders sorted, without those inside another one, for a lookup of
+    the nearest before a file: Show/Season 1/ is nearer to a file in Season 2
+    than the Show/ it is in."""
+    kept: list[str] = []
+    for folder in sorted(folders):
+        if not (kept and folder.startswith(kept[-1])):
+            kept.append(folder)
+    return kept
+
+
 def is_ignored_path(fp: str, ctx: dict) -> bool:
     """Ignored by hand, by an ignored folder, or by a skip rule (unless exempt)."""
     if fp in ctx["ignored_paths"]:
@@ -496,7 +507,7 @@ _NEEDS_TIMED = "needs_conversion != 0 AND duration > 0"
 # Bump when a Python predicate or a helper / constant it relies on changes
 # (is_ignored_path, classify_type, hdr_kind, row_last_watched, LOW_BITRATE...):
 # a saved filter index is rebuilt. A change to a filter's SQL is noticed on its own.
-FILTERS_VERSION = 2  # 2: Needs conversion leaves out files that came out larger
+FILTERS_VERSION = 3  # 3: ignored folders inside one another (outermost)
 
 _FILTER_LIST = [
     # Status. Each section of the filter bar is one group (v0.10.0): ticking

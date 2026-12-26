@@ -2130,7 +2130,7 @@ async def ignore_context(db) -> dict:
     hand, skip rules' prefixes, and the files exempt from them. `db` needs
     aiosqlite.Row rows."""
     import json
-    from backend.scan_filters import AUTO_IGNORE_REASONS
+    from backend.scan_filters import AUTO_IGNORE_REASONS, outermost
     ignored_paths: set[str] = set()
     ignored_folders_raw: list[str] = []
     rule_exempt_paths: set[str] = set()
@@ -2161,10 +2161,10 @@ async def ignore_context(db) -> dict:
         from backend.rule_resolver import get_skip_prefixes
         raw_pf = await get_skip_prefixes()
         if raw_pf:
-            skip_prefixes_sorted = sorted(set(raw_pf))
+            skip_prefixes_sorted = outermost(raw_pf)
     except Exception:
         pass
-    return {"ignored_paths": ignored_paths, "ignored_folders_sorted": sorted(set(ignored_folders_raw)),
+    return {"ignored_paths": ignored_paths, "ignored_folders_sorted": outermost(ignored_folders_raw),
             "rule_exempt_paths": rule_exempt_paths, "skip_prefixes_sorted": skip_prefixes_sorted,
             "larger_paths": larger_paths}
 

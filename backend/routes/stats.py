@@ -644,32 +644,9 @@ async def get_dashboard():
             # Count remaining files excluding ignored (matches scanner "needs conversion" filter)
             LOW_BR = 3_000_000
 
-            # Load ignored paths and folders (same as scan results endpoint)
-            ignored_paths_set: set[str] = set()
-            ignored_folders_list: list[str] = []
-            from backend.scan_filters import AUTO_IGNORE_REASONS
-            async with db.execute("SELECT file_path, reason FROM ignored_files") as cur:
-                for row in await cur.fetchall():
-                    p = row["file_path"]
-                    reason = row["reason"] or ""
-                    if reason in ("plex_label_exempt", "rule_exempt") or reason in AUTO_IGNORE_REASONS:
-                        continue  # (came out larger: not ignored, v0.10.0)
-                    ignored_paths_set.add(p)
-                    if p.endswith("/"):
-                        ignored_folders_list.append(p)
-            ignored_folders_list.sort()
-
-            # Load skip prefixes from encoding rules
-            skip_pf: list[str] = []
-            try:
-                from backend.rule_resolver import get_skip_prefixes
-                raw_pf = await get_skip_prefixes()
-                if raw_pf:
-                    skip_pf = sorted(set(raw_pf))
-            except Exception:
-                pass
-
-            import bisect as _bisect
+            from backend.routes.scan import ignore_context
+            from backend.scan_filters import is_ignored_path
+            ignore = await ignore_context(db)
 
             async with db.execute(
                 "SELECT file_path, file_size, duration FROM scan_results "
@@ -687,18 +664,7 @@ async def get_dashboard():
                 if dur > 0 and (sz * 8 / dur) < LOW_BR:
                     continue
                 # Skip ignored files
-                if fp in ignored_paths_set:
-                    continue
-                is_folder_ignored = False
-                if ignored_folders_list:
-                    idx = _bisect.bisect_right(ignored_folders_list, fp) - 1
-                    if idx >= 0 and fp.startswith(ignored_folders_list[idx]):
-                        is_folder_ignored = True
-                if not is_folder_ignored and skip_pf:
-                    idx = _bisect.bisect_right(skip_pf, fp) - 1
-                    if idx >= 0 and fp.startswith(skip_pf[idx]):
-                        is_folder_ignored = True
-                if is_folder_ignored:
+                if is_ignored_path(fp, ignore):
                     continue
                 remaining_size += sz
                 remaining_count += 1
