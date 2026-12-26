@@ -248,10 +248,27 @@ async def _library_list(client: httpx.AsyncClient, url: str, token: str, lib: di
     return ET.fromstring(resp.text)
 
 
-async def _library_roots(libraries: list[dict], path_mapping: str) -> frozenset[str]:
-    """The libraries' folders, for title_path."""
-    return await title_roots(_reverse_translate_path(p, path_mapping)
-                             for lib in libraries for p in lib.get("paths") or [])
+async def _library_roots(libraries: list[dict], films: list[ET.Element], path_mapping: str) -> frozenset[str]:
+    """The folders no title has to itself, for title_path (title_roots)."""
+    files = {part.get("file"): (film.get("title"), film.get("year"))
+             for film in films for part in film.iter("Part") if part.get("file")}
+    return await title_roots(
+        (_reverse_translate_path(p, path_mapping) for lib in libraries for p in lib.get("paths") or []),
+        ((_reverse_translate_path(file, path_mapping), film) for file, film in files.items()))
+
+
+async def read_roots() -> frozenset[str]:
+    """_library_roots, from every film Plex has. Raises when they can't be read."""
+    url, token, path_mapping = await _get_plex_settings()
+    if not url or not token:
+        raise RuntimeError("Plex isn't set up")
+    libraries = await get_plex_libraries(url, token)
+    films: list[ET.Element] = []
+    async with httpx.AsyncClient(timeout=120) as client:
+        for lib in libraries:
+            if lib["type"] == "movie":
+                films += await _library_list(client, url, token, lib, "all", {"type": "1"})
+    return await _library_roots(libraries, films, path_mapping)
 
 
 async def _extract_folder_paths(
@@ -293,8 +310,9 @@ def _plex_type_for_lib(lib: dict) -> str | None:
     return None
 
 
-async def _folders_matching(kind: str, value: str) -> list[str]:
-    """The title_path of each item with a Plex label, collection or genre.
+async def _folders_matching(kind: str, value: str, roots: frozenset[str]) -> list[str]:
+    """The title_path of each item with a Plex label, collection or genre
+    (`roots`: read_roots).
     Raises when a film or show library can't be read: what it has isn't
     known then, which isn't the same as nothing."""
     url, token, path_mapping = await _get_plex_settings()
@@ -302,7 +320,6 @@ async def _folders_matching(kind: str, value: str) -> list[str]:
         return []
 
     libraries = await get_plex_libraries(url, token)
-    roots = await _library_roots(libraries, path_mapping)
     folders: list[str] = []
     async with httpx.AsyncClient(timeout=30) as client:
         for lib in libraries:
@@ -321,9 +338,9 @@ async def _folders_matching(kind: str, value: str) -> list[str]:
     return list(set(folders))
 
 
-async def get_folders_by_label(label: str) -> list[str]:
+async def get_folders_by_label(label: str, roots: frozenset[str]) -> list[str]:
     """The items with a specific Plex label (_folders_matching)."""
-    return await _folders_matching("label", label)
+    return await _folders_matching("label", label, roots)
 
 
 async def get_folders_to_ignore_by_label(labels_to_match: list[str]) -> list[str]:
@@ -333,8 +350,9 @@ async def get_folders_to_ignore_by_label(labels_to_match: list[str]) -> list[str
         return []
 
     all_folders: list[str] = []
+    roots = await read_roots()
     for label in labels:
-        all_folders.extend(await get_folders_by_label(label))
+        all_folders.extend(await get_folders_by_label(label, roots))
 
     matched = list(set(all_folders))
     if matched:
@@ -342,18 +360,18 @@ async def get_folders_to_ignore_by_label(labels_to_match: list[str]) -> list[str
     return matched
 
 
-async def get_folders_by_collection(collection_name: str) -> list[str]:
+async def get_folders_by_collection(collection_name: str, roots: frozenset[str]) -> list[str]:
     """The items in a specific Plex collection (_folders_matching)."""
-    return await _folders_matching("collection", collection_name)
+    return await _folders_matching("collection", collection_name, roots)
 
 
-async def get_folders_by_genre(genre_name: str) -> list[str]:
+async def get_folders_by_genre(genre_name: str, roots: frozenset[str]) -> list[str]:
     """The items with a specific Plex genre (_folders_matching)."""
-    return await _folders_matching("genre", genre_name)
+    return await _folders_matching("genre", genre_name, roots)
 
 
-async def get_watch_status_folders() -> dict[str, list[str]]:
-    """Get films and shows grouped by watch status from Plex.
+async def get_watch_status_folders(roots: frozenset[str]) -> dict[str, list[str]]:
+    """Get films and shows grouped by watch status from Plex (`roots`: read_roots).
 
     Returns {"watched": [...], "unwatched": [...]} with each one's title_path.
     Raises when a library can't be read.
@@ -363,7 +381,6 @@ async def get_watch_status_folders() -> dict[str, list[str]]:
         return {"watched": [], "unwatched": []}
 
     libraries = await get_plex_libraries(url, token)
-    roots = await _library_roots(libraries, path_mapping)
 
     watched_folders: list[str] = []
     unwatched_folders: list[str] = []
@@ -435,7 +452,7 @@ async def get_watch_activity() -> dict:
         return {}
     activity: dict = {}
     libraries = await get_plex_libraries(url, token)
-    roots = await _library_roots(libraries, path_mapping)
+    items: list[ET.Element] = []
     async with httpx.AsyncClient(timeout=120) as client:
         for lib in libraries:
             plex_type = _plex_type_for_lib(lib)
@@ -447,10 +464,12 @@ async def get_watch_activity() -> dict:
                 headers={"X-Plex-Token": token, "Accept": "application/xml"},
             )
             resp.raise_for_status()
-            for item in ET.fromstring(resp.text):
-                last, added = int(item.get("lastViewedAt") or 0) or None, int(item.get("addedAt") or 0) or None
-                for folder in _item_folders(item, path_mapping, roots):
-                    merge(activity, folder, last, added)
+            items += ET.fromstring(resp.text)
+    roots = await _library_roots(libraries, items, path_mapping)
+    for item in items:
+        last, added = int(item.get("lastViewedAt") or 0) or None, int(item.get("addedAt") or 0) or None
+        for folder in _item_folders(item, path_mapping, roots):
+            merge(activity, folder, last, added)
     return activity
 
 
@@ -595,6 +614,7 @@ async def sync_plex_metadata_cache() -> dict:
 
     # Step 2: Fetch all data from Plex APIs (no DB held)
     libraries = await get_plex_libraries(url, token)
+    roots = await read_roots()
 
     # Every label, not only the rules': the Title menu's Plex label list (v0.10.0).
     all_labels_known = True
@@ -614,7 +634,7 @@ async def sync_plex_metadata_cache() -> dict:
                                ("genre", needed_genres, get_folders_by_genre)):
         for value in values:
             try:
-                rows += [(folder, kind, value) for folder in await read(value)]
+                rows += [(folder, kind, value) for folder in await read(value, roots)]
             except Exception:  # (printed there)
                 failed.add((kind, value))
     for lib in libraries:
@@ -622,7 +642,7 @@ async def sync_plex_metadata_cache() -> dict:
             rows += [(_reverse_translate_path(p, path_mapping).rstrip("/") + "/", "library", lib["title"])
                      for p in lib["paths"]]
     try:
-        for status, folders in (await get_watch_status_folders()).items():
+        for status, folders in (await get_watch_status_folders(roots)).items():
             rows += [(folder, "watch_status", status) for folder in folders]
     except Exception as exc:
         failed |= {("watch_status", "watched"), ("watch_status", "unwatched")}

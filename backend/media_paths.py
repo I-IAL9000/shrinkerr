@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from pathlib import Path
 from typing import Iterable
@@ -210,16 +211,36 @@ async def require_in_media_dirs(path: str, *, label: str = "Path") -> str:
     return resolved
 
 
-async def title_roots(library_paths: Iterable[str]) -> frozenset[str]:
-    """A media server's library folders (as Shrinkerr sees them) and the
-    media folders, for title_path."""
-    return frozenset(p.rstrip("/") for p in (*library_paths, *await load_media_dirs()))
+def path_here(server_path: str, theirs: str, ours: str) -> str | None:
+    """`server_path` as Shrinkerr sees it, its server's folder `theirs` being
+    `ours` here; None when it isn't in that folder. A Windows server's paths
+    have backslashes, in any case."""
+    windows = re.match(r"[A-Za-z]:|\\\\", server_path)
+    if windows:
+        server_path, theirs = server_path.replace("\\", "/"), theirs.replace("\\", "/")
+    server_path, theirs = server_path.rstrip("/"), theirs.rstrip("/")
+    path, folder = server_path + "/", theirs + "/"
+    if not (path.lower().startswith(folder.lower()) if windows else path.startswith(folder)):
+        return None
+    return ours.rstrip("/") + server_path[len(theirs):]
+
+
+async def title_roots(library_paths: Iterable[str], films: Iterable[tuple[str, tuple]]) -> frozenset[str]:
+    """The folders no title has to itself, for title_path: a media server's
+    library folders (as Shrinkerr sees them), the media folders, and those
+    holding more than one of its `films` (a film's folder, its title and year)."""
+    shared, holds = set(), {}
+    for folder, film in films:
+        while (folder := os.path.dirname(folder)) not in ("", "/") and folder not in shared:
+            if holds.setdefault(folder, film) != film:
+                shared.add(folder)
+    return frozenset(p.rstrip("/") for p in (*library_paths, *await load_media_dirs(), *shared))
 
 
 def title_path(file_path: str, roots: frozenset[str]) -> str:
     """What stands for the title a media server's file belongs to: its folder,
-    ending in "/". One loose in a library's folder (`roots`) is only itself:
-    that folder holds every other title too. So is a path that isn't one here
+    ending in "/". One loose in a folder of films (`roots`) is only itself:
+    that folder holds other titles too. So is a path that isn't one here
     (a Windows server's, not mapped): "/" would hold every file."""
     folder = os.path.dirname(file_path)
     return file_path if not folder or folder in roots else folder + "/"

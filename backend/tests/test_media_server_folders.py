@@ -26,13 +26,18 @@ both = pytest.mark.parametrize("server", ["jellyfin", "emby"])
 
 @pytest_asyncio.fixture
 async def library(test_db, monkeypatch):
-    """serve(server, items): the server answers every item query with these
-    (None: it is down; an int: with that error)."""
+    """serve(server, items): the server answers every item query with these,
+    but a tag's without those that have "Untagged". None: it is down; 500: it
+    fails a tag's, a genre's and the watched ones; "no films": the list of films.
+    serve.windows: it runs on Windows."""
     import sys
     for name, module in list(sys.modules.items()):
         if name.startswith("backend.") and isinstance(getattr(module, "DB_PATH", None), str):
             monkeypatch.setattr(module, "DB_PATH", test_db)
     real = httpx.AsyncClient
+
+    def theirs(path):
+        return path.replace("/srv", "D:\\Media").replace("/", "\\") if serve.windows else path
 
     def serve(server, items):
         mod = importlib.import_module(f"backend.{server}")
@@ -40,22 +45,25 @@ async def library(test_db, monkeypatch):
 
         async def settings():
             return {f"{server}_url": "http://srv", f"{server}_api_key": "k", f"{server}_user_id": "a" * 32,
-                    f"{server}_path_mapping": "/media=/srv"}
+                    f"{server}_path_mapping": f"/media={theirs('/srv')}"}
 
         def answer(request):
             if items is None:
                 raise httpx.ConnectError("refused")
             if request.url.path == "/Library/VirtualFolders":
-                return httpx.Response(200, json=[{"Name": "Films", "Locations": ["/srv/Movies"]},
-                                                 {"Name": "TV", "Locations": ["/srv/TV"]}])
-            if isinstance(items, int):
-                return httpx.Response(items)
-            played = request.url.params.get("IsPlayed")
-            return httpx.Response(200, json={"Items": [] if played == "false" else items})
+                return httpx.Response(200, json=[{"Name": "Films", "Locations": [theirs("/srv/Movies")]},
+                                                 {"Name": "TV", "Locations": [theirs("/srv/TV")]}])
+            params = request.url.params
+            asked_for = 500 if {"Tags", "Genres", "IsPlayed"} & set(params) else "no films"
+            if items in (500, "no films"):
+                return httpx.Response(500 if items == asked_for else 200, json={"Items": []})
+            found = [{**i, "Path": theirs(i["Path"])} for i in items if i["Type"] in params["IncludeItemTypes"].split(",")
+                     and params.get("IsPlayed") != "false" and not ("Tags" in params and i.get("Untagged"))]
+            return httpx.Response(200, json={"Items": found})
         monkeypatch.setattr(mod, f"_get_{server}_settings", settings)
         monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer)))
         return mod, getattr(mod, f"sync_{server}_metadata_cache")
-    serve.db = test_db
+    serve.db, serve.windows = test_db, False
     return serve
 
 
@@ -73,7 +81,11 @@ async def _matched() -> list[str]:
 
 @pytest.mark.asyncio
 @both
-async def test_a_tagged_title_is_its_own_folder(library, server):
+@pytest.mark.parametrize("windows", [False, True])
+async def test_a_tagged_title_is_its_own_folder(library, server, windows):
+    """A Windows server's paths kept their backslashes: a film's folder came
+    out as /media/, and its tag matched everything."""
+    library.windows = windows
     await _rule(f"{server}_tag", "keep")
     for item in (SHOW, FILM, DISC, DISCS, ISO):
         await library(server, [item])[1]()
@@ -84,7 +96,7 @@ async def test_a_tagged_title_is_its_own_folder(library, server):
 @both
 async def test_a_watched_disc_movie_is_its_own_folder(library, server):
     mod, _ = library(server, [{**DISC, "DateCreated": "2024-01-01T00:00:00Z"}])
-    assert (await mod.get_watch_status_folders())["watched"] == ["/media/Movies/Dr. Disc (1999)/"]
+    assert (await mod.get_watch_status_folders(await mod.read_roots()))["watched"] == ["/media/Movies/Dr. Disc (1999)/"]
     assert list(await mod.get_watch_activity()) == ["/media/Movies/Dr. Disc (1999)/"]
 
 
@@ -118,7 +130,7 @@ async def test_a_sync_replaces_what_the_server_gave_before(library, server):
 
 @pytest.mark.asyncio
 @both
-@pytest.mark.parametrize("answer", [None, 500])
+@pytest.mark.parametrize("answer", [None, 500, "no films"])
 async def test_what_a_server_cant_be_asked_stays(library, server, answer):
     """The tags were deleted before the new ones were stored, and a server
     that was down gave none: its rules matched nothing until the next sync."""
@@ -130,8 +142,8 @@ async def test_what_a_server_cant_be_asked_stays(library, server, answer):
     await _save(library.db, *[(*r, server) for r in rows])
     try:
         await library(server, answer)[1]()
-    except httpx.ConnectError:
-        assert answer is None  # Sync now says so
+    except httpx.HTTPError:
+        assert answer != 500  # Sync now says so
     assert await _saved(library.db) == set(rows)
 
 
@@ -152,15 +164,20 @@ def plex(library, monkeypatch):
     class Fake:
         items, down, labels, sync = {}, False, {"1": ["keep"], "2": ["keep"], "3": 500}, mod.sync_plex_metadata_cache
         locations = {"1": "/data/Movies", "2": "/data/TV", "3": "/data/Music"}
+        kinds = {"1": "movie", "2": "show", "3": "artist"}
 
     def answer(request):
         if Fake.down:
             raise httpx.ConnectError("refused")
         path, params = request.url.path, request.url.params
+        if path == "/api/collections":
+            return httpx.Response(200, json=[{"id": 1, "title": "Leaving"}])
+        if path == "/api/collections/media":
+            return httpx.Response(200, json=[{"mediaServerId": "11"}])
         if path == "/library/sections":
             return httpx.Response(200, text="<M>" + "".join(
                 f'<Directory key="{k}" title="{k}" type="{t}"><Location path="{Fake.locations[k]}"/></Directory>'
-                for k, t in (("1", "movie"), ("2", "show"), ("3", "artist"))) + "</M>")
+                for k, t in Fake.kinds.items()) + "</M>")
         if path.startswith("/library/metadata/"):
             return httpx.Response(200, text=f"<M>{Fake.items['metadata']}</M>")
         _, _, _, lib, what = path.split("/")
@@ -174,7 +191,7 @@ def plex(library, monkeypatch):
             key = "watched"
         else:
             key = next((params[k] for k in ("label", "genre", "collection") if k in params), "all")
-        found = 500 if lib == "3" else Fake.items.get((lib, key), "")
+        found = 500 if Fake.kinds[lib] == "artist" else Fake.items.get((lib, key), "")
         return httpx.Response(found) if isinstance(found, int) else httpx.Response(200, text=f"<M>{found}</M>")
 
     async def settings():
@@ -307,9 +324,10 @@ async def test_a_loose_film_on_jellyfin_and_emby(library, server):
 async def test_a_loose_film_in_a_maintainerr_collection(library, plex):
     """It made every film there "leaving soon", which Add to Queue leaves out."""
     from backend.maintainerr import _plex_folders
+    from backend.plex import read_roots
     plex.items = {"metadata": _film(LOOSE) + _film("/media/Movies/Film (2001)/f.mkv")}
     async with httpx.AsyncClient() as client:
-        assert await _plex_folders(client, ["1", "2"]) == [LOOSE, "/media/Movies/Film (2001)/"]
+        assert await _plex_folders(client, ["1", "2"], await read_roots()) == [LOOSE, "/media/Movies/Film (2001)/"]
 
 
 @pytest.mark.asyncio
@@ -327,3 +345,118 @@ async def test_rows_saved_before_get_their_server(library):
         async with aiosqlite.connect(library.db) as db:
             async with db.execute("SELECT metadata_type, server FROM plex_metadata_cache") as cur:
                 assert dict(await cur.fetchall()) == kinds
+
+
+# ── A folder of films ────────────────────────────────────────────────────
+
+ACTION = {  # path -> (title, year)
+    "/media/Movies/Action/Heat (1995).mkv": ("Heat", 1995),
+    "/media/Movies/Action/Ronin (1998).mkv": ("Ronin", 1998),
+    # Two versions, each an item of its own (Plex's editions): one film's folder.
+    "/media/Movies/Action/Alien (1979)/Alien.mkv": ("Alien", 1979),
+    "/media/Movies/Action/Alien (1979)/Alien {edition-Director's Cut}.mkv": ("Alien", 1979),
+    # Loose with no other beside it: the folder still holds another's.
+    "/media/Movies/Older/Rope (1948).mkv": ("Rope", 1948),
+    "/media/Movies/Older/1950s/Vertigo (1958)/v.mkv": ("Vertigo", 1958),
+}
+HEAT, _, ALIEN, _, ROPE, _ = ACTION
+STAND_FOR = {HEAT, "/media/Movies/Action/Alien (1979)/", ROPE}
+
+
+def _titled(paths) -> str:
+    return "".join(_film(p).replace("<Video ", f'<Video title="{ACTION[p][0]}" year="{ACTION[p][1]}" ') for p in paths)
+
+
+@pytest.mark.asyncio
+async def test_a_film_loose_in_a_folder_of_films_is_only_itself(library, plex):
+    """Movies/Action, with films loose in it, stood for each of them: one's
+    label, genre or plays were every film's there."""
+    from backend.maintainerr import sync_maintainerr
+    await _rule("label", "keep")
+    plex.items = {("1", "all"): _titled(ACTION), ("1", "keep"): _titled([HEAT, ALIEN, ROPE]),
+                  ("1", "watched"): _titled([HEAT, ALIEN, ROPE]), "metadata": _titled([HEAT, ALIEN, ROPE])}
+    await plex.sync()
+    assert await _saved(library.db) == {(p, *of) for p in STAND_FOR
+                                        for of in (("label", "keep"), ("watch_status", "watched"))}
+    async with aiosqlite.connect(library.db) as db:
+        async with db.execute("SELECT folder_path FROM watch_activity") as cur:
+            assert STAND_FOR <= {r[0] for r in await cur.fetchall()} - {"/media/Movies/Action/", "/media/Movies/Older/"}
+        await db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('maintainerr_url', 'http://maintainerr')")
+        await db.commit()
+    await sync_maintainerr()
+    async with aiosqlite.connect(library.db) as db:
+        async with db.execute("SELECT folder_path FROM maintainerr_media") as cur:
+            assert {r[0] for r in await cur.fetchall()} == STAND_FOR
+
+
+@pytest.mark.asyncio
+@both
+async def test_a_folder_of_films_on_jellyfin_and_emby(library, server):
+    await _rule(f"{server}_tag", "keep")
+    await _rule(f"{server}_watched", "true")
+    mod, sync = library(server, [
+        {"Type": "Movie", "IsFolder": False, "Path": p.replace("/media/", "/srv/"), "Name": title, "ProductionYear": year,
+         "Untagged": p not in (HEAT, ALIEN, ROPE)} for p, (title, year) in ACTION.items()])
+    await sync()
+    saved = await _saved(library.db)
+    assert {p for p, kind, _ in saved if kind == f"{server}_tag"} == STAND_FOR
+    everyone = STAND_FOR | {"/media/Movies/Action/Ronin (1998).mkv", "/media/Movies/Older/1950s/Vertigo (1958)/"}
+    assert {p for p, kind, _ in saved if kind == "watch_status"} == everyone
+    assert set(await mod.get_watch_activity()) == everyone
+
+
+@pytest.mark.asyncio
+async def test_the_same_film_in_two_libraries(library, plex):
+    """One folder in an English and a German library: two titles for a file,
+    but not two films."""
+    alien = "/media/Movies/Action/Alien (1979)/Alien.mkv"
+    plex.kinds = {**plex.kinds, "3": "movie"}
+    plex.locations = {**plex.locations, "3": "/data/Movies"}
+    plex.labels = {**plex.labels, "3": []}
+    plex.items = {("1", "all"): _titled([alien]), ("1", "keep"): _titled([alien]),
+                  ("3", "all"): _titled([alien]).replace("Alien", "Das unheimliche Wesen", 1)}
+    await plex.sync()
+    assert await _saved(library.db) == {("/media/Movies/Action/Alien (1979)/", "label", "keep")}
+
+
+@pytest.mark.asyncio
+async def test_the_films_cant_be_read(library, plex):
+    """Which folders one film has to itself isn't known then: all stays."""
+    await _save(library.db, (HEAT, "label", "keep", "plex"))
+    plex.items = {("1", "all"): 500, ("1", "keep"): _titled([ROPE])}
+    with pytest.raises(httpx.HTTPStatusError):
+        await plex.sync()
+    assert await _saved(library.db) == {(HEAT, "label", "keep")}
+
+
+# ── A Windows server ─────────────────────────────────────────────────────
+
+@both
+@pytest.mark.parametrize("mapping, path, ours", [
+    ("/media/Movies=D:\\Films", "D:\\Films\\Heat (1995)\\h.mkv", "/media/Movies/Heat (1995)/h.mkv"),
+    ("/media/Movies=D:\\Films\\", "D:\\Films\\Heat (1995)\\h.mkv", "/media/Movies/Heat (1995)/h.mkv"),
+    ("/media/Movies=d:/films", "D:\\Films\\Heat (1995)\\h.mkv", "/media/Movies/Heat (1995)/h.mkv"),
+    ("/media=D:\\", "D:\\Films\\h.mkv", "/media/Films/h.mkv"),
+    ("/media/Movies=\\\\NAS\\Films", "\\\\nas\\Films\\h.mkv", "/media/Movies/h.mkv"),
+    ("/media/Movies=D:\\Films", "D:\\Films", "/media/Movies"),
+    ("/media=D:\\", "D:\\", "/media"),
+    # Another folder that starts the same.
+    ("/media/Movies=D:\\Films,/media/4K=D:\\Films 4K", "D:\\Films 4K\\h.mkv", "/media/4K/h.mkv"),
+    ("/media/Movies=D:\\Films", "D:\\Films 4K\\h.mkv", "D:\\Films 4K\\h.mkv"),
+    ("/media=/srv", "/srv2/h.mkv", "/srv2/h.mkv"),
+    # Not a Windows path: a backslash is part of a name there, and case counts.
+    ("/media=/srv", "/srv/AC\\DC/h.mkv", "/media/AC\\DC/h.mkv"),
+    ("/media=/srv", "/SRV/h.mkv", "/SRV/h.mkv"),
+    ("/media=/", "/films/h.mkv", "/media/films/h.mkv"),
+])
+def test_a_servers_path_here(server, mapping, path, ours):
+    assert importlib.import_module(f"backend.{server}")._reverse_translate_path(path, mapping) == ours
+
+
+@pytest.mark.asyncio
+@both
+async def test_a_library_rule_for_a_windows_server(library, server):
+    library.windows = True
+    await _rule("library", "TV")
+    await library(server, [])[1]()
+    assert await _saved(library.db) == {("/media/TV/", "library", "TV")}

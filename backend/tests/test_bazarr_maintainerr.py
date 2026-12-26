@@ -205,6 +205,8 @@ async def test_jellyfin_collections(env, monkeypatch):
     def handler(request):
         if request.url.path == "/Library/VirtualFolders":
             return httpx.Response(200, json=[{"Name": "Films", "Locations": ["/jf/Movies"]}])
+        if "Ids" not in request.url.params:  # every film
+            return httpx.Response(200, json={"Items": []})
         assert request.url.params["Ids"] == "a,b"
         return httpx.Response(200, json={"Items": [
             {"Type": "Movie", "IsFolder": False, "Path": "/jf/Movies/Film/film.mkv"},
@@ -212,4 +214,4 @@ async def test_jellyfin_collections(env, monkeypatch):
     real = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler)))
     async with httpx.AsyncClient() as client:
-        assert await _jellyfin_folders(client, ["a", "b"]) == ["/m/Movies/Film/", "/m/TV/Show/"]
+        assert await _jellyfin_folders(client, ["a", "b"], await jellyfin.read_roots()) == ["/m/Movies/Film/", "/m/TV/Show/"]

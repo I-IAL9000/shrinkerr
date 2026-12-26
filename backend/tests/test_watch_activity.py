@@ -80,6 +80,8 @@ async def test_jellyfin_and_emby_items(db, monkeypatch, server):
     def handler(request):
         if request.url.path == "/Library/VirtualFolders":
             return httpx.Response(200, json=[{"Name": "TV", "Locations": ["/srv/TV"]}])
+        if request.url.path == "/Items":  # the films, for the folders that hold several
+            return httpx.Response(200, json={"Items": []})
         assert request.url.path == "/Users/u1/Items"
         assert request.url.params["IncludeItemTypes"] == "Movie,Episode"
         return httpx.Response(200, json={"Items": [

@@ -40,13 +40,12 @@ async def fetch_collections(client: httpx.AsyncClient, url: str) -> list[tuple[s
     return out
 
 
-async def _plex_folders(client: httpx.AsyncClient, ids: list[str]) -> list[str]:
+async def _plex_folders(client: httpx.AsyncClient, ids: list[str], roots: frozenset[str]) -> list[str]:
     """Each Plex rating key's folders, as this container sees them."""
-    from backend.plex import _get_plex_settings, _item_folders, _library_roots, get_plex_libraries
+    from backend.plex import _get_plex_settings, _item_folders
     url, token, mapping = await _get_plex_settings()
     if not url or not token:
         raise RuntimeError("Plex isn't set up")
-    roots = await _library_roots(await get_plex_libraries(url, token), mapping)
     folders: list[str] = []
     for i in range(0, len(ids), _BATCH):
         resp = await client.get(f"{url.rstrip('/')}/library/metadata/{','.join(ids[i:i + _BATCH])}",
@@ -57,7 +56,7 @@ async def _plex_folders(client: httpx.AsyncClient, ids: list[str]) -> list[str]:
     return folders
 
 
-async def _jellyfin_folders(client: httpx.AsyncClient, ids: list[str]) -> list[str]:
+async def _jellyfin_folders(client: httpx.AsyncClient, ids: list[str], roots: frozenset[str]) -> list[str]:
     """Each Jellyfin item's folder: a show's own, a movie file's parent."""
     from backend import jellyfin
     from backend.media_paths import item_folder
@@ -67,7 +66,6 @@ async def _jellyfin_folders(client: httpx.AsyncClient, ids: list[str]) -> list[s
     if not user:
         raise RuntimeError("Jellyfin isn't set up")
     mapping = s.get("jellyfin_path_mapping", "")
-    roots = await jellyfin._library_roots(url, key, mapping)
     folders: list[str] = []
     for i in range(0, len(ids), _BATCH):
         resp = await client.get(f"{url}/Users/{user}/Items",
@@ -84,16 +82,20 @@ async def sync_maintainerr() -> int | None:
     """Store the folders of everything in Maintainerr's collections. None
     when Maintainerr isn't set up (its rows are cleared); raises when it or
     the media server can't be read (the stored rows are kept)."""
+    from backend import jellyfin, plex
     url = ((await _settings(("maintainerr_url",))).get("maintainerr_url") or "").strip().rstrip("/")
     rows: list[tuple[str, str, str]] = []
+    roots: dict[str, frozenset[str]] = {}  # each media server's, read once
     if url:
         now = datetime.now(timezone.utc).isoformat()
         async with httpx.AsyncClient(timeout=30) as client:
             for title, server, ids in await fetch_collections(client, url):
                 if not ids:
                     continue
-                resolve = _jellyfin_folders if server == "jellyfin" else _plex_folders
-                for folder in await resolve(client, ids):
+                resolve, media = (_jellyfin_folders, jellyfin) if server == "jellyfin" else (_plex_folders, plex)
+                if server not in roots:
+                    roots[server] = await media.read_roots()
+                for folder in await resolve(client, ids, roots[server]):
                     rows.append((folder, title, now))
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("PRAGMA busy_timeout=30000")

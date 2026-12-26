@@ -9,7 +9,7 @@ import httpx
 
 from backend.database import DB_PATH
 from backend.error_text import describe_error
-from backend.media_paths import item_folder, title_roots
+from backend.media_paths import item_folder, path_here, title_roots
 
 
 # ── Settings ──
@@ -66,10 +66,9 @@ def _reverse_translate_path(jellyfin_path: str, mapping: str) -> str:
         if "=" not in pair:
             continue
         container, jellyfin = pair.split("=", 1)
-        container = container.strip().rstrip("/")
-        jellyfin = jellyfin.strip().rstrip("/")
-        if jellyfin_path.startswith(jellyfin):
-            return container + jellyfin_path[len(jellyfin):]
+        here = path_here(jellyfin_path, jellyfin.strip(), container.strip())
+        if here is not None:
+            return here
     return jellyfin_path
 
 
@@ -135,10 +134,29 @@ async def get_jellyfin_libraries(url: str = None, api_key: str = None) -> list:
         return []
 
 
-async def _library_roots(url: str, api_key: str, mapping: str) -> frozenset[str]:
-    """The libraries' folders, for item_folder."""
-    return await title_roots(_reverse_translate_path(p, mapping)
-                             for lib in await _fetch_libraries(url, api_key) for p in lib["paths"])
+async def read_roots() -> frozenset[str]:
+    """The folders no title has to itself, for item_folder (title_roots).
+    Raises when they can't be read."""
+    settings = await _get_jellyfin_settings()
+    url = settings.get("jellyfin_url", "").rstrip("/")
+    api_key = settings.get("jellyfin_api_key", "")
+    mapping = settings.get("jellyfin_path_mapping", "")
+    if not url or not api_key:
+        raise RuntimeError("Jellyfin isn't set up")
+    libraries = await _fetch_libraries(url, api_key)
+    params = {"Recursive": "true", "IncludeItemTypes": "Movie", "Fields": "Path", "EnableImages": "false",
+              "CollapseBoxSetItems": "false", "Limit": "100000"}  # (each film, not its collection)
+    user_id = await _get_user_id(url, api_key, settings.get("jellyfin_user_id", ""))
+    if user_id:
+        params["userId"] = user_id
+    async with httpx.AsyncClient(timeout=120) as client:
+        resp = await client.get(f"{url}/Items", params=params, headers=_headers(api_key))
+        resp.raise_for_status()
+    films = {film["Path"]: film for film in resp.json().get("Items", []) if film.get("Path")}
+    return await title_roots(
+        (_reverse_translate_path(p, mapping) for lib in libraries for p in lib["paths"]),
+        ((item_folder(film, _reverse_translate_path(path, mapping), frozenset()),
+          (film.get("Name"), film.get("ProductionYear"))) for path, film in films.items()))
 
 
 _USER_ID_RE = re.compile(r"^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
@@ -203,8 +221,8 @@ async def trigger_jellyfin_scan(file_path: str) -> bool:
 
 # ── Watch Status ──
 
-async def get_watch_status_folders() -> dict:
-    """Get watched/unwatched folder paths from Jellyfin.
+async def get_watch_status_folders(roots: frozenset[str]) -> dict:
+    """Get watched/unwatched folder paths from Jellyfin (`roots`: read_roots).
 
     Returns: {"watched": [folder_paths], "unwatched": [folder_paths]}
     """
@@ -218,7 +236,6 @@ async def get_watch_status_folders() -> dict:
     if not user_id:
         raise RuntimeError("no Jellyfin user")
 
-    roots = await _library_roots(url, api_key, mapping)
     found = {}
     async with httpx.AsyncClient(timeout=30) as client:
         for status, played in (("watched", "true"), ("unwatched", "false")):
@@ -255,7 +272,7 @@ async def get_watch_activity() -> dict:
     if not user_id:
         raise RuntimeError("no Jellyfin user")
     mapping = settings.get("jellyfin_path_mapping", "")
-    roots = await _library_roots(url, api_key, mapping)
+    roots = await read_roots()
     async with httpx.AsyncClient(timeout=120) as client:
         resp = await client.get(
             f"{url}/Users/{user_id}/Items",
@@ -330,17 +347,17 @@ async def get_available_jellyfin_options() -> dict:
     }
 
 
-async def get_folders_by_genre(genre: str) -> list:
+async def get_folders_by_genre(genre: str, roots: frozenset[str]) -> list:
     """Get container folder paths for items with a specific genre."""
-    return await _get_folders_by_filter("Genres", genre)
+    return await _get_folders_by_filter("Genres", genre, roots)
 
 
-async def get_folders_by_tag(tag: str) -> list:
+async def get_folders_by_tag(tag: str, roots: frozenset[str]) -> list:
     """Get container folder paths for items with a specific tag (Jellyfin's equivalent of labels)."""
-    return await _get_folders_by_filter("Tags", tag)
+    return await _get_folders_by_filter("Tags", tag, roots)
 
 
-async def _get_folders_by_filter(filter_type: str, filter_value: str) -> list:
+async def _get_folders_by_filter(filter_type: str, filter_value: str, roots: frozenset[str]) -> list:
     """Generic folder fetcher — get container paths for items matching a Jellyfin filter.
     Raises when they can't be read."""
     settings = await _get_jellyfin_settings()
@@ -351,7 +368,6 @@ async def _get_folders_by_filter(filter_type: str, filter_value: str) -> list:
     if not url or not api_key:
         return []
 
-    roots = await _library_roots(url, api_key, mapping)
     async with httpx.AsyncClient(timeout=20) as client:
         params = {
             "Recursive": "true",
@@ -433,18 +449,19 @@ async def sync_jellyfin_metadata_cache() -> dict:
              for lib in await _fetch_libraries(url, api_key) for name in needed_libraries
              if lib["title"].lower() == name.lower() for p in lib["paths"]]
 
+    roots = await read_roots()
     failed: set[tuple[str, str]] = set()
     for kind, values, read in (("jellyfin_tag", needed_tags, get_folders_by_tag), ("genre", needed_genres, get_folders_by_genre)):
         for value in values:
             try:
-                rows += [(folder, kind, value) for folder in await read(value)]
+                rows += [(folder, kind, value) for folder in await read(value, roots)]
             except Exception as exc:
                 failed.add((kind, value))
                 print(f"[JELLYFIN] {kind} {value!r} couldn't be read, kept as it was: {describe_error(exc)}", flush=True)
 
     if need_watch:
         try:
-            for status, folders in (await get_watch_status_folders()).items():
+            for status, folders in (await get_watch_status_folders(roots)).items():
                 rows += [(folder, "watch_status", status) for folder in folders]
         except Exception as exc:
             failed |= {("watch_status", "watched"), ("watch_status", "unwatched")}
