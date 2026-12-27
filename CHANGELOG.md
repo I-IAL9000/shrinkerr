@@ -5,6 +5,11 @@ All notable changes to Shrinkerr are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.164] — 2026-12-27
+
+### Fixed
+- **Shrinkerr no longer freezes with a Sonarr or Radarr on Windows**: with a path mapping to a Windows folder (`/media/TV=D:\TV`), looking up a file's series or movie after a conversion, or for Replace, Upgrade or a missing-episode search, never ended and Shrinkerr stopped responding. The lookup ends now, but still doesn't find the title there, so Sonarr / Radarr isn't told to rescan it; that comes with 0.10.0.
+
 ## [0.9.163] — 2026-12-03
 
 ### Fixed

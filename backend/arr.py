@@ -16,6 +16,10 @@ _sonarr_cache: dict = {}  # {data: list, fetched_at: float}
 _radarr_cache: dict = {}
 _LIST_CACHE_TTL = 300  # 5 minutes
 
+# Where walking up a path's folders ends: "D:\\TV" and "//NAS/TV" (a Sonarr /
+# Radarr on Windows) never reach "/", and the walk never ended (v0.9.164).
+_TOP = ("", "/", "//", ".")
+
 
 async def _get_arr_settings() -> dict:
     """Read Sonarr/Radarr settings from DB."""
@@ -107,7 +111,7 @@ async def trigger_sonarr_rescan(file_path: str) -> bool:
             series_id = None
             check_path = str(Path(arr_path).parent)
             checked_paths = []
-            while check_path and check_path != "/":
+            while check_path not in _TOP:
                 checked_paths.append(check_path.rstrip("/"))
                 for s in series_list:
                     s_path = s.get("path", "").rstrip("/")
@@ -180,7 +184,7 @@ async def trigger_radarr_rescan(file_path: str) -> bool:
             # Walk up the path to find matching movie folder
             movie_id = None
             check_path = str(Path(arr_path).parent)
-            while check_path and check_path != "/":
+            while check_path not in _TOP:
                 for m in movie_list:
                     m_path = m.get("path", "").rstrip("/")
                     if check_path.rstrip("/") == m_path:
@@ -309,7 +313,7 @@ async def _find_sonarr_series_for_path(client: httpx.AsyncClient, url: str, api_
     # For file paths, the first iteration misses and we walk up into the
     # containing series folder naturally.
     check_path = arr_path.rstrip("/")
-    while check_path and check_path != "/":
+    while check_path not in _TOP:
         for s in series_list:
             s_path = s.get("path", "").rstrip("/")
             if check_path == s_path:
@@ -337,7 +341,7 @@ async def _find_radarr_movie_for_path(client: httpx.AsyncClient, url: str, api_k
         _radarr_cache["fetched_at"] = now
 
     check_path = arr_path.rstrip("/")
-    while check_path and check_path != "/":
+    while check_path not in _TOP:
         for m in movie_list:
             m_path = m.get("path", "").rstrip("/")
             if check_path == m_path:
