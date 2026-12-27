@@ -92,7 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Rules keep working when Plex, Jellyfin or Emby is down during a sync**: the sync, every 3 hours, deleted the saved labels, collections, genres, tags and watched statuses and stored nothing, so a rule on one ("ignore" included) stopped matching until the next sync that worked. What can't be read stays as it was, and Sync from Plex says when Plex can't be reached.
 - **A label on a movie file that shares its folder with other movies is only that movie's**: loose in the library's folder, or in one such as Movies/Action, its label, collection, genre, tag, watched status, last play and Maintainerr collection counted for every movie there.
 - **Rules work with Plex, Jellyfin and Emby on Windows**: with a path mapping to a Windows folder (`/media/Movies=D:\Films`), a Plex rule (label, collection, genre, library or watched status) matched nothing, and a Jellyfin or Emby one on a movie's tag, genre or watched status could match the whole library. Plex on Windows is also asked to scan a converted file's folder when the mapping is for a folder above its libraries (`/media=D:\Media`).
-- **Sonarr and Radarr on Windows work, and no longer freeze Shrinkerr**: with a path mapping to a Windows folder (`/media/TV=D:\TV`), looking up a file's series or movie (after a conversion, for a rule's Sonarr / Radarr tag, or for Replace and Upgrade) never ended and Shrinkerr stopped responding. Files they import are also queued now, and the Below cutoff and Unmonitored filters list their files.
+- **Sonarr and Radarr on Windows work**: with a path mapping to a Windows folder (`/media/TV=D:\TV`), a file's series or movie is found after a conversion, for a rule's Sonarr / Radarr tag, and for Replace and Upgrade (0.9.164 only stopped the freeze). Files they import are also queued now, and the Below cutoff and Unmonitored filters list their files.
 - **Several path mappings work the same for Plex, Jellyfin and Emby**: separate them with `;`. Jellyfin and Emby ignored every mapping written that way, and nothing said they wanted a comma; commas still work. A mapping also no longer takes in a folder whose name only starts the same (`/films` and `/films 4K`).
 - **Unticking titles after Select all works for every title**: from the second one on, a title in another media folder stayed ticked while others lost their ticks; and Ignore, Rename, Upgrade and Replace could then take every file in that media folder, the ones outside your filter included. They take exactly the ticked files now.
 - **A folder ignored inside another ignored folder no longer frees the rest**: with a show and its Season 1 both ignored, the show's other seasons counted as not ignored and could be converted; the same with skip rules on a folder and one inside it. The dashboard's count of what's left to convert follows the Scanner's ignores exactly now, exempt files included.
@@ -236,6 +236,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A file stays listed when a folder listing misses it**: the watcher deleted a restored ISO's row because the NAS's listing of its folder left it out for a moment; it came back ten minutes later as a new file. A file still on disk keeps its row.
 - An ISO's Added date is its own; it took its media folder's.
 - **The remote worker command starts with media folders under different top-level folders**: it mounted the library at "/", which Docker refuses; each top-level folder is mounted where the server sees it, with its own field for where it is on the worker.
+
+## [0.9.164] — 2026-12-27
+
+### Fixed
+- **Shrinkerr no longer freezes with a Sonarr or Radarr on Windows**: with a path mapping to a Windows folder (`/media/TV=D:\TV`), looking up a file's series or movie after a conversion, or for Replace, Upgrade or a missing-episode search, never ended and Shrinkerr stopped responding. The lookup ends now, but still doesn't find the title there, so Sonarr / Radarr isn't told to rescan it; that comes with 0.10.0.
 
 ## [0.9.163] — 2026-12-03
 
