@@ -157,7 +157,9 @@ FILM_XML = '<Video viewCount="1" lastViewedAt="1700000000" addedAt="1600000000">
 def plex(library, monkeypatch):
     """Plex with films, shows and music: plex.items is (library's id, label /
     genre / collection or "watched") -> the items' XML; an int, an error.
-    plex.down: it can't be reached."""
+    plex.down: it can't be reached. plex.windows: it runs on Windows.
+    plex.refreshed: the (library's id, folder) it was asked to scan."""
+    import re
     import backend.plex as mod
     real = httpx.AsyncClient
 
@@ -165,8 +167,17 @@ def plex(library, monkeypatch):
         items, down, labels, sync = {}, False, {"1": ["keep"], "2": ["keep"], "3": 500}, mod.sync_plex_metadata_cache
         locations = {"1": "/data/Movies", "2": "/data/TV", "3": "/data/Music"}
         kinds = {"1": "movie", "2": "show", "3": "artist"}
+        windows = False
+
+    def theirs(path):
+        return path.replace("/data", "D:\\Media").replace("/", "\\") if Fake.windows else path
 
     def answer(request):
+        given = respond(request)
+        return httpx.Response(given.status_code, text=re.sub(
+            r'(?<=(?:path|file)=")[^"]*', lambda m: theirs(m[0]), given.text))
+
+    def respond(request):
         if Fake.down:
             raise httpx.ConnectError("refused")
         path, params = request.url.path, request.url.params
@@ -181,6 +192,9 @@ def plex(library, monkeypatch):
         if path.startswith("/library/metadata/"):
             return httpx.Response(200, text=f"<M>{Fake.items['metadata']}</M>")
         _, _, _, lib, what = path.split("/")
+        if what == "refresh":
+            Fake.refreshed.append((lib, params.get("path")))
+            return httpx.Response(200)
         if what in ("label", "genre", "collections"):
             found = Fake.labels[lib] if what == "label" else []
             return httpx.Response(found) if isinstance(found, int) else httpx.Response(
@@ -195,9 +209,10 @@ def plex(library, monkeypatch):
         return httpx.Response(found) if isinstance(found, int) else httpx.Response(200, text=f"<M>{found}</M>")
 
     async def settings():
-        return "http://plex", "tok", "/media=/data"
+        return "http://plex", "tok", f"/media={theirs('/data')}"
     monkeypatch.setattr(mod, "_get_plex_settings", settings)
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer)))
+    Fake.refreshed = []
     return Fake
 
 
@@ -431,26 +446,68 @@ async def test_the_films_cant_be_read(library, plex):
 
 # ── A Windows server ─────────────────────────────────────────────────────
 
-@both
 @pytest.mark.parametrize("mapping, path, ours", [
     ("/media/Movies=D:\\Films", "D:\\Films\\Heat (1995)\\h.mkv", "/media/Movies/Heat (1995)/h.mkv"),
     ("/media/Movies=D:\\Films\\", "D:\\Films\\Heat (1995)\\h.mkv", "/media/Movies/Heat (1995)/h.mkv"),
     ("/media/Movies=d:/films", "D:\\Films\\Heat (1995)\\h.mkv", "/media/Movies/Heat (1995)/h.mkv"),
     ("/media=D:\\", "D:\\Films\\h.mkv", "/media/Films/h.mkv"),
     ("/media/Movies=\\\\NAS\\Films", "\\\\nas\\Films\\h.mkv", "/media/Movies/h.mkv"),
+    ("/media/Movies=//NAS/Films", "\\\\nas\\Films\\h.mkv", "/media/Movies/h.mkv"),
     ("/media/Movies=D:\\Films", "D:\\Films", "/media/Movies"),
     ("/media=D:\\", "D:\\", "/media"),
     # Another folder that starts the same.
-    ("/media/Movies=D:\\Films,/media/4K=D:\\Films 4K", "D:\\Films 4K\\h.mkv", "/media/4K/h.mkv"),
+    ("/media/Movies=D:\\Films;/media/4K=D:\\Films 4K", "D:\\Films 4K\\h.mkv", "/media/4K/h.mkv"),
     ("/media/Movies=D:\\Films", "D:\\Films 4K\\h.mkv", "D:\\Films 4K\\h.mkv"),
     ("/media=/srv", "/srv2/h.mkv", "/srv2/h.mkv"),
     # Not a Windows path: a backslash is part of a name there, and case counts.
     ("/media=/srv", "/srv/AC\\DC/h.mkv", "/media/AC\\DC/h.mkv"),
     ("/media=/srv", "/SRV/h.mkv", "/SRV/h.mkv"),
     ("/media=/", "/films/h.mkv", "/media/films/h.mkv"),
+    ("", "/srv/h.mkv", "/srv/h.mkv"),
 ])
-def test_a_servers_path_here(server, mapping, path, ours):
-    assert importlib.import_module(f"backend.{server}")._reverse_translate_path(path, mapping) == ours
+def test_a_servers_path_here(mapping, path, ours):
+    from backend.media_paths import path_here
+    assert path_here(path, mapping) == ours
+
+
+@pytest.mark.parametrize("mapping, path, theirs", [
+    ("/media/Movies=D:\\Films", "/media/Movies/Heat (1995)/h.mkv", "D:\\Films\\Heat (1995)\\h.mkv"),
+    ("/media/Movies/=D:\\Films\\", "/media/Movies/h.mkv", "D:\\Films\\h.mkv"),
+    ("/media/Movies=D:/Films", "/media/Movies/h.mkv", "D:\\Films\\h.mkv"),
+    ("/media/Movies=\\\\NAS\\Films", "/media/Movies/h.mkv", "\\\\NAS\\Films\\h.mkv"),
+    ("/media/Movies=//NAS/Films", "/media/Movies/h.mkv", "\\\\NAS\\Films\\h.mkv"),
+    ("/media=D:\\", "/media/h.mkv", "D:\\h.mkv"),
+    ("/media=D:\\", "/media", "D:\\"),  # "D:" is wherever the server last was on that drive
+    ("/media=/srv", "/media/Films/h.mkv", "/srv/Films/h.mkv"),
+    ("/media=/srv", "/media/AC\\DC/h.mkv", "/srv/AC\\DC/h.mkv"),
+    ("/media=/", "/media/Films/h.mkv", "/Films/h.mkv"),
+    ("/media=/srv", "/media2/h.mkv", "/media2/h.mkv"),
+    ("/media=/srv", "/Media/h.mkv", "/Media/h.mkv"),
+    ("", "/media/h.mkv", "/media/h.mkv"),
+])
+def test_our_path_on_the_server(mapping, path, theirs):
+    from backend.media_paths import path_there
+    assert path_there(path, mapping) == theirs
+
+
+@pytest.mark.parametrize("mapping", [
+    "/media/Movies=/films;/media/TV=/shows", "/media/Movies=/films,/media/TV=/shows",
+    " /media/Movies = /films ; /media/TV = /shows ; ", "/media/Movies=/films,, /media/TV=/shows,",
+])
+def test_several_mappings(mapping):
+    """Jellyfin's and Emby's took a comma between them, Plex's a semicolon:
+    the other, and the mappings after the first did nothing."""
+    from backend.media_paths import path_here, path_there
+    for ours, theirs in (("/media/Movies/h.mkv", "/films/h.mkv"), ("/media/TV/e.mkv", "/shows/e.mkv")):
+        assert (path_here(theirs, mapping), path_there(ours, mapping)) == (ours, theirs)
+
+
+@pytest.mark.parametrize("folder", ["/srv/Movies, TV", "/srv/a;b", "D:\\Films, old"])
+def test_a_separator_in_a_folders_name(folder):
+    from backend.media_paths import path_here
+    for mapping in (f"/media/A={folder}", f"/media/A={folder};/media/B=/b", f"/media/B=/b,/media/A={folder}"):
+        assert path_here(folder, mapping) == "/media/A"
+        assert path_here("/b/x", mapping) == ("/media/B/x" if "/media/B" in mapping else "/b/x")
 
 
 @pytest.mark.asyncio
@@ -460,3 +517,52 @@ async def test_a_library_rule_for_a_windows_server(library, server):
     await _rule("library", "TV")
     await library(server, [])[1]()
     assert await _saved(library.db) == {("/media/TV/", "library", "TV")}
+
+
+@pytest.mark.asyncio
+@both
+async def test_mappings_with_a_semicolon_on_jellyfin_and_emby(library, server, monkeypatch):
+    await _rule(f"{server}_tag", "keep")
+    mod, sync = library(server, [SHOW, FILM])
+    given = await getattr(mod, f"_get_{server}_settings")()
+
+    async def settings():
+        return {**given, f"{server}_path_mapping": "/media/Movies=/srv/Movies;/media/TV=/srv/TV"}
+    monkeypatch.setattr(mod, f"_get_{server}_settings", settings)
+    await sync()
+    assert await _saved(library.db) == {(folder, f"{server}_tag", "keep")
+                                        for folder in ("/media/TV/Kept/", "/media/Movies/Film (2001)/")}
+
+
+@pytest.mark.asyncio
+async def test_plex_on_windows(library, plex):
+    """Its paths kept their backslashes, so a rule on a label, a library or
+    what's been watched matched nothing."""
+    from backend.maintainerr import _plex_folders
+    from backend.plex import get_watch_activity, read_roots
+    plex.windows = True
+    await _rule("label", "keep")
+    await _rule("library", "2")
+    film, loose = _film("/media/Movies/Film (2001)/f.mkv"), _film(LOOSE)
+    show = '<Directory type="show" viewCount="1"><Location path="/data/TV/Kept"/></Directory>'
+    plex.items = {("1", "keep"): film + loose, ("2", "keep"): show, ("1", "watched"): film, ("1", "all"): film + loose,
+                  "metadata": film + loose + show}
+    await plex.sync()
+    folders = {"/media/Movies/Film (2001)/", LOOSE, "/media/TV/Kept/"}
+    assert await _saved(library.db) == {(f, "label", "keep") for f in folders} | {
+        ("/media/TV/", "library", "2"), ("/media/Movies/Film (2001)/", "watch_status", "watched")}
+    assert set(await get_watch_activity()) == folders - {"/media/TV/Kept/"}
+    async with httpx.AsyncClient() as client:
+        assert set(await _plex_folders(client, ["1"], await read_roots())) == folders
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("windows, folder", [(True, "D:\\Media\\Movies\\Film (2001)"), (False, "/data/Movies/Film (2001)")])
+async def test_plex_scans_the_converted_files_folder(library, plex, windows, folder):
+    """On Windows its library wasn't found: "/" and "\\" were mixed."""
+    from backend.plex import refresh_plex_sections_for_files, trigger_plex_scan
+    plex.windows = windows
+    assert await trigger_plex_scan("/media/Movies/Film (2001)/f.mkv") == "1"
+    assert plex.refreshed == [("1", folder)]
+    assert await trigger_plex_scan("/media/Books/b.mkv") is None
+    assert await refresh_plex_sections_for_files(["/media/TV/Kept/e1.mkv", "/media/Books/b.mkv"]) == 1

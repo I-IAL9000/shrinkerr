@@ -2959,7 +2959,7 @@ export default function SettingsPage({ themePref, onThemeChange }: { themePref: 
                       value={encoding?.jellyfin_path_mapping || ""}
                       onChange={(e) => setEncoding({ ...encoding, jellyfin_path_mapping: e.target.value })} />
                     <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
-                      {t("settingsIntegrations:jellyfin.pathMappingHelp")}
+                      <Trans i18nKey="settingsIntegrations:jellyfin.pathMappingHelp" components={{ code: <code /> }} />
                     </div>
                   </div>
                 </div>
@@ -3025,7 +3025,7 @@ export default function SettingsPage({ themePref, onThemeChange }: { themePref: 
                       value={encoding?.emby_path_mapping || ""}
                       onChange={(e) => setEncoding({ ...encoding, emby_path_mapping: e.target.value })} />
                     <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
-                      {t("settingsIntegrations:emby.pathMappingHelp")}
+                      <Trans i18nKey="settingsIntegrations:emby.pathMappingHelp" components={{ code: <code /> }} />
                     </div>
                   </div>
                 </div>

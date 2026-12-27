@@ -9,7 +9,7 @@ import httpx
 
 from backend.database import DB_PATH
 from backend.error_text import describe_error
-from backend.media_paths import item_folder, path_here, title_roots
+from backend.media_paths import item_folder, path_here, path_there, title_roots
 
 
 # ── Settings ──
@@ -39,37 +39,6 @@ def _headers(api_key: str) -> dict:
         "Authorization": f'MediaBrowser Token="{api_key}"',
         "Content-Type": "application/json",
     }
-
-
-def _translate_path(file_path: str, mapping: str) -> str:
-    """Translate container path → Emby path using path mapping."""
-    if not mapping:
-        return file_path
-    for pair in mapping.split(","):
-        pair = pair.strip()
-        if "=" not in pair:
-            continue
-        container, emby = pair.split("=", 1)
-        container = container.strip().rstrip("/")
-        emby = emby.strip().rstrip("/")
-        if file_path.startswith(container):
-            return emby + file_path[len(container):]
-    return file_path
-
-
-def _reverse_translate_path(emby_path: str, mapping: str) -> str:
-    """Translate Emby path → container path."""
-    if not mapping:
-        return emby_path
-    for pair in mapping.split(","):
-        pair = pair.strip()
-        if "=" not in pair:
-            continue
-        container, emby = pair.split("=", 1)
-        here = path_here(emby_path, emby.strip(), container.strip())
-        if here is not None:
-            return here
-    return emby_path
 
 
 # ── Connection Test ──
@@ -154,8 +123,8 @@ async def read_roots() -> frozenset[str]:
         resp.raise_for_status()
     films = {film["Path"]: film for film in resp.json().get("Items", []) if film.get("Path")}
     return await title_roots(
-        (_reverse_translate_path(p, mapping) for lib in libraries for p in lib["paths"]),
-        ((item_folder(film, _reverse_translate_path(path, mapping), frozenset()),
+        (path_here(p, mapping) for lib in libraries for p in lib["paths"]),
+        ((item_folder(film, path_here(path, mapping), frozenset()),
           (film.get("Name"), film.get("ProductionYear"))) for path, film in films.items()))
 
 
@@ -204,7 +173,7 @@ async def trigger_emby_scan(file_path: str) -> bool:
 
     import os
     folder = os.path.dirname(file_path)
-    emby_folder = _translate_path(folder, mapping)
+    emby_folder = path_there(folder, mapping)
 
     try:
         async with httpx.AsyncClient(timeout=15) as client:
@@ -253,7 +222,7 @@ async def get_watch_status_folders(roots: frozenset[str]) -> dict:
             )
             resp.raise_for_status()
             found[status] = list(dict.fromkeys(
-                item_folder(item, _reverse_translate_path(item["Path"], mapping), roots)
+                item_folder(item, path_here(item["Path"], mapping), roots)
                 for item in resp.json().get("Items", []) if item.get("Path")))
     return found
 
@@ -284,7 +253,7 @@ async def get_watch_activity() -> dict:
     activity: dict = {}
     for item in resp.json().get("Items", []):
         if item.get("Path"):
-            merge(activity, item_folder(item, _reverse_translate_path(item["Path"], mapping), roots),
+            merge(activity, item_folder(item, path_here(item["Path"], mapping), roots),
                   iso_epoch((item.get("UserData") or {}).get("LastPlayedDate")), iso_epoch(item.get("DateCreated")))
     return activity
 
@@ -385,7 +354,7 @@ async def _get_folders_by_filter(filter_type: str, filter_value: str, roots: fro
             headers=_headers(api_key),
         )
         resp.raise_for_status()
-    return list(dict.fromkeys(item_folder(item, _reverse_translate_path(item["Path"], mapping), roots)
+    return list(dict.fromkeys(item_folder(item, path_here(item["Path"], mapping), roots)
                               for item in resp.json().get("Items", []) if item.get("Path")))
 
 
@@ -445,7 +414,7 @@ async def sync_emby_metadata_cache() -> dict:
 
     mapping = settings.get("emby_path_mapping", "")
     rows: list[tuple[str, str, str]] = []  # (title_path, metadata_type, metadata_value)
-    rows += [(_reverse_translate_path(p, mapping) + "/", "library", name)
+    rows += [(path_here(p, mapping) + "/", "library", name)
              for lib in await _fetch_libraries(url, api_key) for name in needed_libraries
              if lib["title"].lower() == name.lower() for p in lib["paths"]]
 

@@ -93,14 +93,14 @@
     "intro": "Conecta tu servidor Jellyfin para actualizar automáticamente la biblioteca tras cada conversión, crear reglas de codificación basadas en etiquetas y géneros de Jellyfin, sincronizar el estado de visto para priorizar la cola y pausar la codificación durante las reproducciones activas.",
     "url": "URL de Jellyfin",
     "apiKeyPlaceholder": "Tu clave de API de Jellyfin",
-    "pathMappingHelp": "Asigna rutas del contenedor a rutas de Jellyfin. Formato: /container=/jellyfin",
+    "pathMappingHelp": "Asigna rutas del contenedor a rutas de Jellyfin. Formato: <code>/container=/jellyfin</code>. Separa varios mapeos con <code>;</code>",
     "introSummary": "Actualiza Jellyfin tras cada conversión, añade condiciones de Jellyfin a las reglas y pausa mientras alguien reproduce."
   },
   "emby": {
     "intro": "Conecta tu servidor Emby para actualizar automáticamente la biblioteca tras cada conversión, crear reglas de codificación basadas en etiquetas y géneros de Emby, sincronizar el estado de visto para priorizar la cola y pausar la codificación durante las reproducciones activas.",
     "url": "URL de Emby",
     "apiKeyPlaceholder": "Tu clave de API de Emby",
-    "pathMappingHelp": "Asigna rutas del contenedor a rutas de Emby. Formato: /container=/emby",
+    "pathMappingHelp": "Asigna rutas del contenedor a rutas de Emby. Formato: <code>/container=/emby</code>. Separa varios mapeos con <code>;</code>",
     "introSummary": "Actualiza Emby tras cada conversión, añade condiciones de Emby a las reglas y pausa mientras alguien reproduce."
   },
   "arr": {

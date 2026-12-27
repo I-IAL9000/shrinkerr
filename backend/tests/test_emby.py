@@ -11,20 +11,6 @@ import httpx
 from backend import emby
 
 
-def test_translate_path_no_mapping():
-    assert emby._translate_path("/media/foo.mkv", "") == "/media/foo.mkv"
-
-
-def test_translate_path_with_mapping():
-    result = emby._translate_path("/media/foo.mkv", "/media=/mnt/media")
-    assert result == "/mnt/media/foo.mkv"
-
-
-def test_reverse_translate_path():
-    result = emby._reverse_translate_path("/mnt/media/foo.mkv", "/media=/mnt/media")
-    assert result == "/media/foo.mkv"
-
-
 @pytest.mark.asyncio
 async def test_emby_connection_no_credentials():
     """Returns failure when URL/api_key not configured."""

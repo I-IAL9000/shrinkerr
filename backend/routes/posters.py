@@ -16,6 +16,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from backend.database import DB_PATH
+from backend.media_paths import path_there, rest_of
 from backend.metadata import resolve_tmdb_key_sync
 
 router = APIRouter(prefix="/api/posters")
@@ -1785,8 +1786,7 @@ def _plex_ids(item: dict) -> dict[str, str]:
 def _within(path: str, folder: str) -> bool:
     """`path` is `folder` or in it. Compared as NFC: a share can give "ú"
     as one character or as "u" and an accent ("Hrútar")."""
-    path, folder = (unicodedata.normalize("NFC", p).rstrip("/") for p in (path, folder))
-    return path == folder or path.startswith(folder + "/")
+    return rest_of(*(unicodedata.normalize("NFC", p) for p in (path, folder))) is not None
 
 
 def _plex_ids_agree(item: dict, parsed: dict) -> bool | None:
@@ -1851,16 +1851,15 @@ class _PlexLookup:
     (_plex_json)."""
 
     def __init__(self, client, plex: dict, folder_path: str):
-        from backend.plex import _translate_path
         self.client, self.url = client, plex["url"]
         self.headers = {"X-Plex-Token": plex["token"], "Accept": "application/json"}
         self.libraries = plex["libraries"] or []
-        path = _translate_path(folder_path, plex["mapping"]) if plex["mapping"] else folder_path
+        path = folder_path
         # A disc's key is its VIDEO_TS / BDMV folder; the title is its
         # parent's (parse_folder_name), and so are files beside it.
         if path.rstrip("/").rsplit("/", 1)[-1].upper() in ("VIDEO_TS", "BDMV"):
             path = path.rstrip("/").rsplit("/", 1)[0]
-        self.folder = path
+        self.folder = path = path_there(path, plex["mapping"])
         # Plex's paths say where an item is only when this folder is in one
         # of its libraries as Plex sees it — else the path mapping is missing.
         self.comparable = any(_within(path, lp) for lib in self.libraries for lp in lib.get("paths", []))

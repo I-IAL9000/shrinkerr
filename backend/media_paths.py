@@ -211,18 +211,51 @@ async def require_in_media_dirs(path: str, *, label: str = "Path") -> str:
     return resolved
 
 
-def path_here(server_path: str, theirs: str, ours: str) -> str | None:
-    """`server_path` as Shrinkerr sees it, its server's folder `theirs` being
-    `ours` here; None when it isn't in that folder. A Windows server's paths
-    have backslashes, in any case."""
-    windows = re.match(r"[A-Za-z]:|\\\\", server_path)
+# A Windows server's path: D:\\Films, \\\\NAS\\Films (a mapping can have it with slashes).
+_WINDOWS = re.compile(r"[A-Za-z]:|[\\/]{2}")
+
+
+def rest_of(path: str, folder: str) -> str | None:
+    """What `path` has after `folder` ("" is the folder itself); None when it
+    isn't in it. Windows paths have backslashes, in any case."""
+    windows = _WINDOWS.match(path)
     if windows:
-        server_path, theirs = server_path.replace("\\", "/"), theirs.replace("\\", "/")
-    server_path, theirs = server_path.rstrip("/"), theirs.rstrip("/")
-    path, folder = server_path + "/", theirs + "/"
-    if not (path.lower().startswith(folder.lower()) if windows else path.startswith(folder)):
-        return None
-    return ours.rstrip("/") + server_path[len(theirs):]
+        path, folder = path.replace("\\", "/"), folder.replace("\\", "/")
+    path, folder = path.rstrip("/"), folder.rstrip("/")
+    inside = ((path + "/").lower().startswith((folder + "/").lower()) if windows
+              else (path + "/").startswith(folder + "/"))
+    return path[len(folder):] if inside else None
+
+
+def _mappings(path_mapping: str) -> list[tuple[str, str]]:
+    """(Shrinkerr's folder, the media server's) for each pair of a path mapping
+    setting: "/media/Movies=/films;/media/TV=/shows". A comma separates them
+    too (Jellyfin's and Emby's took only that until v0.10.0); either can be
+    part of a folder's name: it separates when another "/...=" follows."""
+    pairs = re.split(r"\s*[;,][;,\s]*(?=/[^=]*=)", (path_mapping or "").strip(" ;,"))
+    return [tuple(folder.strip() for folder in pair.split("=", 1)) for pair in pairs if "=" in pair]
+
+
+def path_here(server_path: str, path_mapping: str) -> str:
+    """A media server's path as Shrinkerr sees it; as it is when no mapping covers it."""
+    for ours, theirs in _mappings(path_mapping):
+        rest = rest_of(server_path, theirs)
+        if rest is not None:
+            return ours.rstrip("/") + rest
+    return server_path
+
+
+def path_there(path: str, path_mapping: str) -> str:
+    """path_here reversed: a path of Shrinkerr's as the media server sees it."""
+    for ours, theirs in _mappings(path_mapping):
+        rest = rest_of(path, ours)
+        if rest is None:
+            continue
+        if not _WINDOWS.match(theirs):
+            return theirs.rstrip("/") + rest
+        there = (theirs.rstrip("/\\") + rest).replace("/", "\\")
+        return there + "\\" if there.endswith(":") else there  # (a drive)
+    return path
 
 
 async def title_roots(library_paths: Iterable[str], films: Iterable[tuple[str, tuple]]) -> frozenset[str]:

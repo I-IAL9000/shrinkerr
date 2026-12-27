@@ -59,7 +59,7 @@ async def _plex_folders(client: httpx.AsyncClient, ids: list[str], roots: frozen
 async def _jellyfin_folders(client: httpx.AsyncClient, ids: list[str], roots: frozenset[str]) -> list[str]:
     """Each Jellyfin item's folder: a show's own, a movie file's parent."""
     from backend import jellyfin
-    from backend.media_paths import item_folder
+    from backend.media_paths import item_folder, path_here
     s = await jellyfin._get_jellyfin_settings()
     url, key = (s.get("jellyfin_url") or "").rstrip("/"), s.get("jellyfin_api_key") or ""
     user = await jellyfin._get_user_id(url, key, s.get("jellyfin_user_id", "")) if url and key else ""
@@ -74,7 +74,7 @@ async def _jellyfin_folders(client: httpx.AsyncClient, ids: list[str], roots: fr
         resp.raise_for_status()
         for item in resp.json().get("Items", []):
             if item.get("Path"):
-                folders.append(item_folder(item, jellyfin._reverse_translate_path(item["Path"], mapping), roots))
+                folders.append(item_folder(item, path_here(item["Path"], mapping), roots))
     return folders
 
 

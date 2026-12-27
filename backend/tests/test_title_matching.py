@@ -426,6 +426,17 @@ async def test_a_discs_title_is_its_folders(plex):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("folder", ["/media/Misc/Heat (1995)", "/media/Misc/Heat (1995)/VIDEO_TS"])
+async def test_plex_on_windows(plex, folder):
+    """Its paths have backslashes: where its files are didn't tell a title."""
+    plex["libraries"] = [{"id": "1", "type": "movie", "paths": ["D:\\Data\\Misc"]}]
+    plex["section"] = [_movie(1995, file="D:\\Data\\Misc\\Heat (1995) 2\\Heat.mkv", key="201", title="Heat"),
+                       _movie(2019, file="D:\\Data\\Misc\\Heat (1995)\\Heat.mkv", key="200", title="Heat")]
+    for mapping in ("/media/Misc=D:\\Data\\Misc", "/media/Misc=d:/data/misc/"):
+        assert await _resolve(folder, mapping) == ("200", "plex", {"media_type": "movie"})
+
+
+@pytest.mark.asyncio
 async def test_a_library_is_a_folder_not_a_prefix(plex):
     """/data/misc2 isn't in the library at /data/misc: Plex's paths can't be
     compared with the folder's (its title and year decide), and the

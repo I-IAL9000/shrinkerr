@@ -11,7 +11,7 @@ import httpx
 
 from backend.database import DB_PATH
 from backend.error_text import describe_error
-from backend.media_paths import title_path, title_roots
+from backend.media_paths import path_here, path_there, rest_of, title_path, title_roots
 
 
 async def _get_plex_settings() -> tuple[str, str, str]:
@@ -29,27 +29,6 @@ async def _get_plex_settings() -> tuple[str, str, str]:
         return settings.get("plex_url", ""), settings.get("plex_token", ""), settings.get("plex_path_mapping", "")
     finally:
         await db.close()
-
-
-def _translate_path(file_path: str, path_mapping: str) -> str:
-    """Translate a container path to a Plex-visible path using the mapping.
-
-    path_mapping format: "/media=/srv/media" (container_path=host_path)
-    Multiple mappings separated by semicolons.
-    """
-    if not path_mapping:
-        return file_path
-    for mapping in path_mapping.split(";"):
-        mapping = mapping.strip()
-        if "=" not in mapping:
-            continue
-        container_prefix, host_prefix = mapping.split("=", 1)
-        container_prefix = container_prefix.rstrip("/")
-        host_prefix = host_prefix.rstrip("/")
-        if file_path.startswith(container_prefix + "/") or file_path == container_prefix:
-            translated = host_prefix + file_path[len(container_prefix):]
-            return translated
-    return file_path
 
 
 async def get_plex_libraries(url: str, token: str) -> list[dict]:
@@ -98,7 +77,7 @@ def find_section_for_path(file_path: str, libraries: list[dict]) -> Optional[tup
     for lib in libraries:
         for lib_path in lib["paths"]:
             lib_path_str = os.path.normpath(lib_path)
-            if file_path == lib_path_str or file_path.startswith(lib_path_str.rstrip("/") + "/"):
+            if rest_of(file_path, lib_path_str) is not None:
                 if len(lib_path_str) > best_len:
                     best_match = (lib["id"], lib_path_str)
                     best_len = len(lib_path_str)
@@ -115,7 +94,8 @@ async def trigger_plex_scan(file_path: str) -> str | None:
         return None
 
     # Translate container path to Plex-visible path
-    file_path = _translate_path(file_path, path_mapping)
+    folder_path = path_there(str(Path(file_path).parent), path_mapping)
+    file_path = path_there(file_path, path_mapping)
 
     try:
         libraries = await get_plex_libraries(url, token)
@@ -129,7 +109,6 @@ async def trigger_plex_scan(file_path: str) -> str | None:
         return None
 
     section_id, _ = match
-    folder_path = str(Path(file_path).parent)
 
     try:
         async with httpx.AsyncClient(timeout=10) as client:
@@ -163,7 +142,7 @@ async def refresh_plex_sections_for_files(file_paths: list[str]) -> int:
         return 0
     sections: set[str] = set()
     for fp in file_paths:
-        match = find_section_for_path(_translate_path(fp, path_mapping), libraries)
+        match = find_section_for_path(path_there(fp, path_mapping), libraries)
         if match:
             sections.add(match[0])
     refreshed = 0
@@ -219,22 +198,6 @@ async def empty_plex_trash(section_id: str, *, delay_seconds: int = 0) -> bool:
         return False
 
 
-def _reverse_translate_path(plex_path: str, path_mapping: str) -> str:
-    """Translate a Plex-visible path back to a container path (reverse of _translate_path)."""
-    if not path_mapping:
-        return plex_path
-    for mapping in path_mapping.split(";"):
-        mapping = mapping.strip()
-        if "=" not in mapping:
-            continue
-        container_prefix, host_prefix = mapping.split("=", 1)
-        container_prefix = container_prefix.rstrip("/")
-        host_prefix = host_prefix.rstrip("/")
-        if plex_path.startswith(host_prefix + "/") or plex_path == host_prefix:
-            return container_prefix + plex_path[len(host_prefix):]
-    return plex_path
-
-
 async def _library_list(client: httpx.AsyncClient, url: str, token: str, lib: dict, what: str,
                         params: dict | None = None) -> ET.Element:
     """A list Plex keeps for a library ("all" its items, its "label"s):
@@ -253,8 +216,8 @@ async def _library_roots(libraries: list[dict], films: list[ET.Element], path_ma
     files = {part.get("file"): (film.get("title"), film.get("year"))
              for film in films for part in film.iter("Part") if part.get("file")}
     return await title_roots(
-        (_reverse_translate_path(p, path_mapping) for lib in libraries for p in lib.get("paths") or []),
-        ((_reverse_translate_path(file, path_mapping), film) for file, film in files.items()))
+        (path_here(p, path_mapping) for lib in libraries for p in lib.get("paths") or []),
+        ((path_here(file, path_mapping), film) for file, film in files.items()))
 
 
 async def read_roots() -> frozenset[str]:
@@ -435,9 +398,9 @@ async def get_watch_status_folders(roots: frozenset[str]) -> dict[str, list[str]
 def _item_folders(item: ET.Element, path_mapping: str, roots: frozenset[str]) -> set[str]:
     """A library item's folders: a show's locations, else the title_path of
     each of its files."""
-    folders = {_reverse_translate_path(loc.get("path"), path_mapping).rstrip("/") + "/"
+    folders = {path_here(loc.get("path"), path_mapping).rstrip("/") + "/"
                for loc in item.findall("Location") if loc.get("path")}
-    return folders or {title_path(_reverse_translate_path(part.get("file"), path_mapping), roots)
+    return folders or {title_path(path_here(part.get("file"), path_mapping), roots)
                        for media in item.findall("Media") for part in media.findall("Part") if part.get("file")}
 
 
@@ -639,7 +602,7 @@ async def sync_plex_metadata_cache() -> dict:
                 failed.add((kind, value))
     for lib in libraries:
         if lib["title"] in needed_libraries:
-            rows += [(_reverse_translate_path(p, path_mapping).rstrip("/") + "/", "library", lib["title"])
+            rows += [(path_here(p, path_mapping).rstrip("/") + "/", "library", lib["title"])
                      for p in lib["paths"]]
     try:
         for status, folders in (await get_watch_status_folders(roots)).items():

@@ -91,14 +91,14 @@
     "intro": "Connect your Jellyfin server to automatically refresh your library after each conversion, create encoding rules based on Jellyfin tags and genres, sync watched status for queue prioritization, and pause encoding during active streams.",
     "url": "Jellyfin URL",
     "apiKeyPlaceholder": "Your Jellyfin API key",
-    "pathMappingHelp": "Maps container paths to Jellyfin paths. Format: /container=/jellyfin",
+    "pathMappingHelp": "Maps container paths to Jellyfin paths. Format: <code>/container=/jellyfin</code>. Multiple mappings separated by <code>;</code>",
     "introSummary": "Refreshes Jellyfin after each conversion, adds Jellyfin conditions to rules, and pauses while someone watches."
   },
   "emby": {
     "intro": "Connect your Emby server to automatically refresh your library after each conversion, create encoding rules based on Emby tags and genres, sync watched status for queue prioritization, and pause encoding during active streams.",
     "url": "Emby URL",
     "apiKeyPlaceholder": "Your Emby API key",
-    "pathMappingHelp": "Maps container paths to Emby paths. Format: /container=/emby",
+    "pathMappingHelp": "Maps container paths to Emby paths. Format: <code>/container=/emby</code>. Multiple mappings separated by <code>;</code>",
     "introSummary": "Refreshes Emby after each conversion, adds Emby conditions to rules, and pauses while someone watches."
   },
   "arr": {
