@@ -21,7 +21,7 @@ import asyncio
 import os
 import re
 import time
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Iterable
 
 import aiosqlite
@@ -227,6 +227,16 @@ def rest_of(path: str, folder: str) -> str | None:
     return path[len(folder):] if inside else None
 
 
+def path_key(path: str) -> str:
+    """The same for every way of writing a server's path (as rest_of compares them)."""
+    return (path.replace("\\", "/").lower() if _WINDOWS.match(path) else path).rstrip("/")
+
+
+def server_path(path: str) -> PurePath:
+    """A server's path, for its name and folders: a Windows one has backslashes."""
+    return PureWindowsPath(path) if _WINDOWS.match(path) else PurePosixPath(path)
+
+
 def _mappings(path_mapping: str) -> list[tuple[str, str]]:
     """(Shrinkerr's folder, the media server's) for each pair of a path mapping
     setting: "/media/Movies=/films;/media/TV=/shows". A comma separates them
@@ -264,7 +274,7 @@ async def title_roots(library_paths: Iterable[str], films: Iterable[tuple[str, t
     holding more than one of its `films` (a film's folder, its title and year)."""
     shared, holds = set(), {}
     for folder, film in films:
-        while (folder := os.path.dirname(folder)) not in ("", "/") and folder not in shared:
+        while (folder := os.path.dirname(folder)) not in ("", "/", "//") and folder not in shared:
             if holds.setdefault(folder, film) != film:
                 shared.add(folder)
     return frozenset(p.rstrip("/") for p in (*library_paths, *await load_media_dirs(), *shared))

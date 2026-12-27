@@ -1,15 +1,16 @@
 """Sonarr and Radarr integration — trigger rescans after conversion."""
 
 import asyncio
+import posixpath
 import re
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 import httpx
 
 from backend.database import connect_db
 from backend.error_text import describe_error
+from backend.media_paths import path_here, path_key, path_there, server_path
 
 # Deduplication cache: path -> timestamp of last rescan trigger
 _recent_rescans: dict[str, float] = {}
@@ -41,20 +42,7 @@ async def _get_arr_settings() -> dict:
 def _translate_path(file_path: str, path_mapping: str) -> str:
     """Translate container path to Sonarr/Radarr-visible path."""
     # Normalize double slashes (e.g. /media//Movies -> /media/Movies)
-    import posixpath
-    file_path = posixpath.normpath(file_path)
-    if not path_mapping:
-        return file_path
-    for mapping in path_mapping.split(";"):
-        mapping = mapping.strip()
-        if "=" not in mapping:
-            continue
-        container_prefix, arr_prefix = mapping.split("=", 1)
-        container_prefix = container_prefix.rstrip("/")
-        arr_prefix = arr_prefix.rstrip("/")
-        if file_path.startswith(container_prefix + "/") or file_path == container_prefix:
-            return arr_prefix + file_path[len(container_prefix):]
-    return file_path
+    return path_there(posixpath.normpath(file_path), path_mapping)
 
 
 def _is_recently_rescanned(key: str) -> bool:
@@ -71,15 +59,23 @@ def _mark_rescanned(key: str):
     _recent_rescans[key] = time.monotonic()
 
 
-def _folder_id(items: list[dict], arr_path: str):
-    """The series / movie whose folder holds `arr_path` (walking up), or None."""
-    check_path = str(Path(arr_path).parent)
-    while check_path and check_path != "/":
-        for item in items:
-            if check_path.rstrip("/") == item.get("path", "").rstrip("/"):
-                return item.get("id")
-        check_path = str(Path(check_path).parent)
+def _by_folder(items: list[dict]) -> dict[str, dict]:
+    """Series / movies by their folder, for _item_for."""
+    return {path_key(item["path"]): item for item in items if item.get("path")}
+
+
+def _item_for(by_folder: dict[str, dict], arr_path: str) -> dict | None:
+    """The series / movie whose folder is, or holds, `arr_path` (walking up), or None."""
+    folder = path_key(arr_path)
+    while folder:
+        if folder in by_folder:
+            return by_folder[folder]
+        folder = folder.rpartition("/")[0]
     return None
+
+
+def _folder_id(items: list[dict], arr_path: str):
+    return (_item_for(_by_folder(items), arr_path) or {}).get("id")
 
 
 async def _find_folder_id(client: httpx.AsyncClient, service: str, url: str, api_key: str, arr_path: str):
@@ -173,7 +169,7 @@ async def trigger_radarr_rescan(file_path: str) -> bool:
             headers = {"X-Api-Key": api_key}
             movie_id = await _find_folder_id(client, "radarr", url, api_key, arr_path)
             if movie_id is None:
-                print(f"[RADARR] No match for folder: {str(Path(arr_path).parent)}", flush=True)
+                print(f"[RADARR] No match for folder: {server_path(arr_path).parent}", flush=True)
                 return False
 
             # Dedup check
@@ -352,15 +348,11 @@ async def arr_tags_for_paths(file_paths: list[str]) -> dict[str, set[str]]:
         except Exception as exc:
             print(f"[ARR] Couldn't read {service} tags for rules: {describe_error(exc)}", flush=True)
             continue
-        by_folder = {str(it.get("path", "")).rstrip("/"): it for it in items if it.get("path")}
+        by_folder = _by_folder(items)
         for fp in file_paths:
-            check = _translate_path(fp, mapping).rstrip("/")
-            while check and check != "/":
-                item = by_folder.get(check)
-                if item:
-                    tags[fp] |= {labels[t] for t in item.get("tags") or [] if labels.get(t)}
-                    break
-                check = str(Path(check).parent)
+            item = _item_for(by_folder, _translate_path(fp, mapping))
+            if item:
+                tags[fp] |= {labels[t] for t in item.get("tags") or [] if labels.get(t)}
     return tags
 
 
@@ -405,8 +397,8 @@ def _match_without_path(items: list[dict], arr_path: str, keys: tuple[str, ...])
             matches = [i for i in items if str(i.get(key) or "").lower() == found.group(1).lower()]
             if len(matches) == 1:
                 return matches[0]
-    names = set(Path(arr_path).parts[1:-1])
-    matches = [i for i in items if i.get("path") and Path(i["path"].rstrip("/")).name in names]
+    names = set(server_path(arr_path).parts[1:-1])
+    matches = [i for i in items if i.get("path") and server_path(i["path"]).name in names]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -429,17 +421,9 @@ async def _find_sonarr_series_for_path(client: httpx.AsyncClient, url: str, api_
         _sonarr_cache["data"] = series_list
         _sonarr_cache["fetched_at"] = now
 
-    # Start from the path itself (without trailing slash) rather than its
-    # parent — so a selected series folder matches on the first iteration.
-    # For file paths, the first iteration misses and we walk up into the
-    # containing series folder naturally.
-    check_path = arr_path.rstrip("/")
-    while check_path and check_path != "/":
-        for s in series_list:
-            s_path = s.get("path", "").rstrip("/")
-            if check_path == s_path:
-                return s
-        check_path = str(Path(check_path).parent)
+    found = _item_for(_by_folder(series_list), arr_path)
+    if found:
+        return found
     return _match_without_path(series_list, arr_path, ("tvdbId",))
 
 
@@ -461,23 +445,19 @@ async def _find_radarr_movie_for_path(client: httpx.AsyncClient, url: str, api_k
         _radarr_cache["data"] = movie_list
         _radarr_cache["fetched_at"] = now
 
-    check_path = arr_path.rstrip("/")
-    while check_path and check_path != "/":
-        for m in movie_list:
-            m_path = m.get("path", "").rstrip("/")
-            if check_path == m_path:
-                return m
-        check_path = str(Path(check_path).parent)
+    found = _item_for(_by_folder(movie_list), arr_path)
+    if found:
+        return found
     return _match_without_path(movie_list, arr_path, ("tmdbId", "imdbId"))
 
 
 def _episodefile_for(files: list[dict], arr_path: str) -> dict | None:
     """Sonarr's record of this file: by its path, else by its name (path
     mapping discrepancies)."""
-    match = next((f for f in files if f.get("path", "").rstrip("/") == arr_path.rstrip("/")), None)
+    match = next((f for f in files if path_key(f.get("path", "")) == path_key(arr_path)), None)
     if not match:
-        target_name = Path(arr_path).name
-        match = next((f for f in files if Path(f.get("path", "")).name == target_name), None)
+        target_name = server_path(arr_path).name
+        match = next((f for f in files if server_path(f.get("path", "")).name == target_name), None)
     return match
 
 
@@ -527,7 +507,7 @@ async def _episode_without_record(client: httpx.AsyncClient, url: str, headers: 
     """Sonarr has no record of this file: (why, as what it has for the
     episode in its name; the episodes it shows as missing — none recorded,
     none downloading — which a search can fill) (v0.10.0)."""
-    found = _EPISODE_TAG.search(Path(arr_path).name)
+    found = _EPISODE_TAG.search(server_path(arr_path).name)
     if not found:
         return "No Sonarr episodefile matching path", []
     season, numbers = int(found.group(1)), [int(n) for n in re.findall(r"\d+", found.group(2))]
@@ -542,7 +522,7 @@ async def _episode_without_record(client: httpx.AsyncClient, url: str, headers: 
     if downloading:
         return downloading, []
     file_ids = {e.get("episodeFileId") for e in episodes if e.get("episodeFileId")}
-    names = [Path(f.get("path", "")).name for f in files if f.get("id") in file_ids]
+    names = [server_path(f.get("path", "")).name for f in files if f.get("id") in file_ids]
     if names:
         return f"Sonarr's file for {label} is a different one: {names[0]}", []
     scan = "even after rescanning the series" if rescanned else "and its rescan didn't finish in time"
@@ -752,8 +732,8 @@ async def research_radarr_file(file_path: str, delete_file: bool = True, dry_run
             movie_file_id = movie_file.get("id")
             # Radarr's file must be this one: its DELETE removes Radarr's file,
             # whatever else sits in the folder (Sonarr matches the file itself).
-            radarr_name = Path(movie_file.get("path") or movie_file.get("relativePath") or "").name
-            if movie_file_id and radarr_name and radarr_name != Path(arr_path).name:
+            radarr_name = server_path(movie_file.get("path") or movie_file.get("relativePath") or "").name
+            if movie_file_id and radarr_name and radarr_name != server_path(arr_path).name:
                 return {"success": False, "error": f"Radarr's file for this movie is a different one: {radarr_name}"}
 
             # 3. Find the most recent grab, to blocklist once the file is gone (below)
@@ -1222,15 +1202,7 @@ async def test_radarr(url: str, api_key: str) -> dict:
 
 def _from_arr_path(arr_path: str, path_mapping: str) -> str:
     """A Sonarr/Radarr path as Shrinkerr sees it (_translate_path reversed)."""
-    import posixpath
-    arr_path = posixpath.normpath(arr_path)
-    for mapping in (path_mapping or "").split(";"):
-        if "=" not in mapping:
-            continue
-        container_prefix, arr_prefix = (p.strip().rstrip("/") for p in mapping.split("=", 1))
-        if arr_path.startswith(arr_prefix + "/") or arr_path == arr_prefix:
-            return container_prefix + arr_path[len(arr_prefix):]
-    return arr_path
+    return path_here(posixpath.normpath(arr_path), path_mapping)
 
 
 async def _radarr_file_status(client: httpx.AsyncClient, url: str, api_key: str) -> list[tuple[str, bool, bool]]:
