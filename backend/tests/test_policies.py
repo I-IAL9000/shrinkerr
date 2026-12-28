@@ -186,3 +186,22 @@ async def test_the_planner_on_the_pending_queue(env):
                                             ("/m/a.mkv", "convert", 0), ("/m/b.mkv", "convert", 0),
                                             ("/m/a.mkv", "health_check", 0)]
     assert started == [True]
+
+
+@pytest.mark.asyncio
+async def test_conversions_already_discarded_dont_use_up_the_budget(env):
+    """a came out larger and c missed the minimum VMAF: automatic queueing
+    doesn't convert them again, and the policy chose them every night."""
+    from backend.policies import _candidates, run_policy
+    db_path, _ = env
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute("INSERT INTO ignored_files (file_path, reason, ignored_at) VALUES ('/m/a.mkv', 'conversion_larger', 'x')")
+        await db.execute("INSERT INTO jobs (file_path, job_type, status, error_key, created_at, completed_at) "
+                         "VALUES ('/m/c.mkv', 'convert', 'completed', 'errors.vmafRejected', 'x', '2026-12-01')")
+        await db.commit()
+    policy = await _policy(max_files=1)
+    result = await run_policy(policy["id"])
+    assert (result["chosen"], result["queued"]) == (1, 1)
+    assert "/m/b.mkv" in [p for p, _, _ in await _queued(db_path)]
+    health = await _candidates(["/m/a.mkv", "/m/c.mkv"], convert=False)
+    assert len(health) == 2  # a health check still reads them

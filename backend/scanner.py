@@ -921,7 +921,7 @@ def expand_source_codecs(source_codecs: list[str]) -> set[str]:
     return names
 
 
-async def recompute_needs_conversion(db, source_codecs: list[str]) -> int:
+async def recompute_needs_conversion(db, source_codecs: list[str], only: str = "1") -> int:
     """Recompute `needs_conversion` on every non-converted scan_results row
     based on the current source_codecs setting. Returns the number of rows
     whose value flipped.
@@ -932,7 +932,8 @@ async def recompute_needs_conversion(db, source_codecs: list[str]) -> int:
     stale: a file scanned under `["h264"]` keeps `needs_conversion=0` even
     after the user enables MPEG-2. The queue UI then estimates 0 savings
     and skips the file to cleanup-only. This helper realigns the stored
-    values with the current setting in one pass."""
+    values with the current setting in one pass. `only`: an SQL condition on
+    the rows."""
     codec_names = expand_source_codecs(source_codecs)
     # Compute the new needs_conversion column for every converted=0 row in
     # Python (small DB, simple compare). Then UPDATE only the rows that
@@ -940,7 +941,7 @@ async def recompute_needs_conversion(db, source_codecs: list[str]) -> int:
     flipped = 0
     async with db.execute(
         "SELECT file_path, video_codec, needs_conversion, disc_type, hdr_format FROM scan_results "
-        "WHERE converted = 0"
+        f"WHERE converted = 0 AND {only}"
     ) as cur:
         rows = await cur.fetchall()
     # Index by position, not column name: callers pass their own connection and

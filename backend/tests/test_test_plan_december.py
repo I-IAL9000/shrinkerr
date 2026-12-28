@@ -384,3 +384,82 @@ async def test_keep_anyway_after_a_cleanup(test_db, film):  # noqa: F811
     out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_name",
                           "-of", "csv=p=0", job["file_path"]], capture_output=True, text=True).stdout.strip()
     assert out == "hevc"
+
+
+async def _flags(db_path, path):
+    async with aiosqlite.connect(db_path) as db:
+        async with db.execute("SELECT converted, needs_conversion FROM scan_results WHERE file_path = ?", (str(path),)) as cur:
+            return await cur.fetchone()
+
+
+async def _sql(db_path, sql, *params):
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute(sql, params)
+        await db.commit()
+
+
+@needs_libx265
+@pytest.mark.asyncio
+async def test_a_discarded_encode_isnt_a_conversion(test_db, film):  # noqa: F811
+    """It came out larger, so the original stayed — marked converted and not to
+    convert, and Add to Queue never converted it again."""
+    await _larger(test_db, film, keep_days=7)
+    assert await _flags(test_db, film) == (0, 1)
+
+
+# (its last conversion job's space saved, note and stats) -> converted, needs_conversion after a start-up
+LARGER_STATS = json.dumps({"ratio": -12.0, "skipped_larger": True})
+AFTER_START = {
+    "larger": ((0, "errors.encodeLarger", LARGER_STATS), (0, 1)),
+    "larger, cleaned up": ((500, "errors.encodeLarger", LARGER_STATS), (0, 1)),
+    "larger, before the note": ((500, None, LARGER_STATS), (0, 1)),
+    "vmaf": ((0, "errors.vmafRejected", None), (0, 1)),
+    "hdr": ((500, "errors.dolbyVisionKept.resize", None), (0, 1)),
+    "used": ((500, None, json.dumps({"ratio": 40.0})), (1, 0)),
+    # Its video is Shrinkerr's, whatever codec the row still says: never again.
+    "used, no savings": ((0, None, json.dumps({"ratio": 0.0})), (0, 0)),
+}
+
+
+@pytest.mark.asyncio
+async def test_files_marked_by_a_discarded_encode_are_put_right_once(test_db):
+    from backend.database import init_db
+    await _sql(test_db, "INSERT OR REPLACE INTO settings (key, value) VALUES ('source_codecs', '[\"h264\"]')")
+    for name, ((saved, key, stats), _) in AFTER_START.items():
+        await _sql(test_db, "INSERT INTO scan_results (file_path, file_size, video_codec, needs_conversion, converted, scan_timestamp) "
+                            "VALUES (?, 1000, 'h264', 0, 1, 't')", f"/m/{name}.mkv")
+        await _sql(test_db, "INSERT INTO jobs (file_path, job_type, status, original_size, space_saved, error_key, encoding_stats, "
+                            "created_at, completed_at) VALUES (?, 'combined', 'completed', 1000, ?, ?, ?, 't', '2026-12-01')",
+                   f"/m/{name}.mkv", saved, key, stats)
+    await _sql(test_db, "DELETE FROM settings WHERE key = '_v0_10_0_discarded_encodes'")
+    await init_db()
+    assert {n: await _flags(test_db, f"/m/{n}.mkv") for n in AFTER_START} == {n: want for n, (_, want) in AFTER_START.items()}
+    await _sql(test_db, "UPDATE scan_results SET needs_conversion = 0 WHERE file_path = '/m/vmaf.mkv'")
+    await init_db()
+    assert (await _flags(test_db, "/m/vmaf.mkv"))[1] == 0  # once
+
+
+@pytest.mark.asyncio
+async def test_converted_after_a_discarded_encode_stays_converted(test_db):
+    """Came out larger, then converted with another quality: the last one counts."""
+    from backend.database import init_db
+    await _sql(test_db, "INSERT INTO scan_results (file_path, file_size, video_codec, needs_conversion, converted, scan_timestamp) "
+                        "VALUES ('/m/a.mkv', 1000, 'h264', 0, 1, 't')")
+    for when, saved, key in (("2026-11-01", 0, "errors.encodeLarger"), ("2026-12-01", 400, None)):
+        await _sql(test_db, "INSERT INTO jobs (file_path, job_type, status, space_saved, error_key, created_at, completed_at) "
+                            "VALUES ('/m/a.mkv', 'convert', 'completed', ?, ?, 't', ?)", saved, key, when)
+    await _sql(test_db, "DELETE FROM settings WHERE key = '_v0_10_0_discarded_encodes'")
+    await init_db()
+    assert await _flags(test_db, "/m/a.mkv") == (1, 0)
+
+
+def test_every_reason_to_keep_the_video_counts_as_discarded():
+    import sqlite3
+    from backend.database import ENCODE_DISCARDED
+    from backend.queue import is_video_kept
+    db = sqlite3.connect(":memory:")
+    for key in ("errors.dolbyVisionKept.resize", "errors.hdrKept8Bit", "errors.vmafTargetLarger"):
+        assert is_video_kept(key)
+        assert db.execute(f"SELECT {ENCODE_DISCARDED} FROM (SELECT ? AS error_key)", (key,)).fetchone()[0] == 1
+    for key in (None, "errors.sourceNotRemoved"):
+        assert db.execute(f"SELECT {ENCODE_DISCARDED} FROM (SELECT ? AS error_key)", (key,)).fetchone()[0] == 0

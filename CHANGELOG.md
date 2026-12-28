@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo mode never hands out the API key, backups or download scripts; links in the in-app changelog only open http(s) addresses; scan progress and cancel files live in the data folder instead of fixed names in `/tmp`.
 
 ### Fixed
+- **Add to Queue converts files whose conversion was discarded**: one that came out larger, missed the minimum VMAF or couldn't keep its HDR marked the file converted, so adding it again never converted it. Files marked that way are put right once, at start-up.
+- **Policies and Free space… leave out files whose conversion was discarded**: a policy could choose the same ones every night and queue nothing.
 - **Remote workers clean up when the conversion isn't used**: when the converted file came out larger, or couldn't keep the HDR, a worker left out the track removal too, and the server never noted "came out larger" or offered Keep anyway.
 - **A track clean-up on a remote worker no longer marks the file as converted**: a file still to convert was then never converted.
 - **Keep anyway works after a track clean-up**: it took the cleaned-up original for another release and deleted the larger file it was holding.

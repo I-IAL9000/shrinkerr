@@ -3449,6 +3449,14 @@ class QueueWorker:
                     print(f"[WORKER] VMAF-rejected notification failed: {exc}", flush=True)
                 print(f"[WORKER] {reason}", flush=True)
 
+        # Whether the file now has the job's video: not after a clean-up, nor an
+        # encode that was discarded (larger, below the minimum VMAF, or it would
+        # lose HDR / Dolby Vision) — those marked the file converted, and Add to
+        # Queue never converted it again (Dec 2026). Before the clean-up below:
+        # its result replaces the encode's.
+        _encoded = job_type != "audio" and not (
+            result.get("vmaf_rejected") or result.get("skipped_larger") or video_kept)
+
         # For "combined" jobs, track removal is now handled inline during conversion
         # (no separate remux pass). Run the remux block for a dedicated "audio"
         # job, OR when a convert/combined encode was discarded as larger but
@@ -3661,7 +3669,7 @@ class QueueWorker:
                                     "DELETE FROM scan_results WHERE file_path = ? AND file_path != ?",
                                     (_new_out, _old_path),
                                 )
-                                _cols += ["file_path = ?", *([] if job_type == "audio" else ["converted = 1"]),
+                                _cols += ["file_path = ?", *(["converted = 1"] if _encoded else []),
                                           "is_new = 0", "new_detected_at = NULL"]
                                 _params += [_new_out]
                             if _rp:
@@ -3808,7 +3816,7 @@ class QueueWorker:
                             )
                             await db_ac.execute(
                                 "UPDATE scan_results SET file_path = ?, "
-                                + ("" if job_type == "audio" else "converted = 1, ")  # a clean-up's isn't (v0.10.0)
+                                + ("converted = 1, " if _encoded else "")  # a clean-up's isn't (v0.10.0)
                                 + "is_new = 0, new_detected_at = NULL "
                                 "WHERE file_path = ?",
                                 (current_file_path, old_path),
@@ -4048,8 +4056,8 @@ class QueueWorker:
                         # ordinary MKV, and leaving disc_type='dvd'/'bdmv'
                         # would make the row perpetually render as a disc.
                         # A clean-up's video isn't converted (v0.10.0).
-                        converted_cols = "" if job_type == "audio" else \
-                            "needs_conversion = 0, video_conv_savings_bytes = 0, converted = 1, "
+                        converted_cols = "needs_conversion = 0, video_conv_savings_bytes = 0, converted = 1, " \
+                            if _encoded else ""
                         if new_size:
                             await db.execute(
                                 f"UPDATE scan_results SET file_path = ?, file_size = ?, video_codec = COALESCE(?, video_codec), {converted_cols}is_new = 0, new_detected_at = NULL, disc_type = NULL "
@@ -4072,9 +4080,9 @@ class QueueWorker:
             # Same path but might have had audio cleanup — update size and mark converted.
             # A clean-up only copies the video: it isn't converted, and still
             # needs converting if it did (v0.10.0 — an XviD's Add to Queue
-            # became a clean-up after one).
-            converted_cols = "" if job_type == "audio" else \
-                "needs_conversion = 0, video_conv_savings_bytes = 0, converted = 1, "
+            # became a clean-up after one). Nor is one whose encode was discarded.
+            converted_cols = "needs_conversion = 0, video_conv_savings_bytes = 0, converted = 1, " \
+                if _encoded else ""
             try:
                 db = await self._db()
                 try:

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
-from backend.database import connect_db
+from backend.database import ENCODE_DISCARDED, connect_db
 
 ACTIONS = ("queue", "health_check")
 GIB = 1024 ** 3  # "GB" as the UI shows sizes
@@ -33,8 +33,11 @@ async def list_policies() -> list[dict]:
         await db.close()
 
 
-async def _candidates(paths: list[str]) -> list[dict]:
-    """The Scanner rows of `paths` that have no job waiting or running."""
+async def _candidates(paths: list[str], convert: bool = True) -> list[dict]:
+    """The Scanner rows of `paths` that have no job waiting or running. To
+    `convert`: nor a conversion that was discarded (came out larger, below the
+    minimum VMAF…) — it would be again, night after night."""
+    from backend.scan_filters import AUTO_IGNORE_REASONS
     rows: list[dict] = []
     db = await connect_db()
     try:
@@ -46,6 +49,14 @@ async def _candidates(paths: list[str]) -> list[dict]:
                 rows += [dict(r) for r in await cur.fetchall()]
         async with db.execute("SELECT DISTINCT file_path FROM jobs WHERE status IN ('pending', 'running', 'review')") as cur:
             busy = {r[0] for r in await cur.fetchall()}
+        if convert:
+            async with db.execute(f"SELECT file_path FROM ignored_files WHERE reason IN {AUTO_IGNORE_REASONS}") as cur:
+                busy |= {r[0] for r in await cur.fetchall()}
+            async with db.execute(
+                f"SELECT file_path FROM (SELECT file_path, {ENCODE_DISCARDED} AS discarded, MAX(completed_at) FROM jobs "
+                "WHERE status = 'completed' AND job_type IN ('convert', 'combined') GROUP BY file_path) "
+                "WHERE discarded") as cur:
+                busy |= {r[0] for r in await cur.fetchall()}
     finally:
         await db.close()
     return [r for r in rows if r["file_path"] not in busy]
@@ -81,7 +92,7 @@ async def run_policy(policy_id: int) -> dict:
     if view is None:
         result: dict = {"error": "viewMissing"}
     else:
-        rows = await _candidates(await _paths_matching(view["filter"]))
+        rows = await _candidates(await _paths_matching(view["filter"]), convert=policy["action"] == "queue")
         if policy["action"] == "health_check":
             rows.sort(key=lambda r: r["health_checked_at"] or "")
         else:

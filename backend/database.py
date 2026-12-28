@@ -252,6 +252,18 @@ async def _source_codecs(db) -> list[str]:
     return list(DEFAULT_SOURCE_CODECS)
 
 
+# A completed job's note when its encode was discarded and the original's video
+# kept: larger, below the minimum VMAF, or it would lose HDR / Dolby Vision
+# (queue.is_video_kept).
+ENCODE_DISCARDED = ("(COALESCE(error_key, '') IN ('errors.encodeLarger', 'errors.vmafRejected', "
+                    "'errors.vmafBelowThreshold', 'errors.hdrKept8Bit', 'errors.vmafTargetLarger') "
+                    "OR COALESCE(error_key, '') LIKE 'errors.dolbyVisionKept.%')")
+# A job that converted its file. The clean-up after a discarded encode saves
+# space too, and counted as a conversion (Dec 2026).
+CONVERSION_JOB = ("(status = 'completed' AND job_type IN ('convert', 'combined') AND space_saved > 0 "
+                  f"AND NOT {ENCODE_DISCARDED})")
+
+
 async def init_db():
     Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
     db = await get_db()
@@ -955,6 +967,23 @@ async def init_db():
             except Exception:
                 pass
 
+        # v0.10.0: larger encodes discarded before their job said so (18 Oct
+        # 2026) get the note, which tells them from conversions below. Once.
+        async with db.execute("SELECT 1 FROM settings WHERE key = '_v0_10_0_discarded_encodes'") as cur:
+            _discarded_done = await cur.fetchone() is not None
+        if not _discarded_done:
+            from backend.queue import larger_note
+            async with db.execute(
+                "SELECT id, encoding_stats FROM jobs WHERE status = 'completed' AND job_type IN ('convert', 'combined') "
+                "AND error_key IS NULL AND encoding_stats LIKE '%\"skipped_larger\": true%'"
+            ) as cur:
+                _unnoted = await cur.fetchall()
+            for _id, _stats in _unnoted:
+                _log, _key, _params = larger_note({"encoding_stats": json.loads(_stats)})
+                await db.execute("UPDATE jobs SET error_log = ?, error_key = ?, error_params = ? WHERE id = ?",
+                                 (_log, _key, json.dumps(_params), _id))
+            await db.execute("DELETE FROM settings WHERE key = 'converted_backfill_version'")
+
         # Backfill converted flag from completed jobs that actually saved space
         # Match on file_path OR original_file_path (handles renames during conversion)
         # F15 (v0.10.0): this reset every flag and set them again on every
@@ -966,15 +995,10 @@ async def init_db():
         async with db.execute("SELECT value FROM settings WHERE key = 'converted_backfill_version'") as cur:
             _row = await cur.fetchone()
         if not _row or _row[0] != _completed_version:
-            _converted = """(
-                file_path IN (
-                    SELECT file_path FROM jobs
-                    WHERE status = 'completed' AND job_type IN ('convert', 'combined') AND space_saved > 0
-                )
+            _converted = f"""(
+                file_path IN (SELECT file_path FROM jobs WHERE {CONVERSION_JOB})
                 OR file_path IN (
-                    SELECT original_file_path FROM jobs
-                    WHERE status = 'completed' AND job_type IN ('convert', 'combined')
-                    AND original_file_path IS NOT NULL AND space_saved > 0
+                    SELECT original_file_path FROM jobs WHERE {CONVERSION_JOB} AND original_file_path IS NOT NULL
                 )
             )"""
             await db.execute(f"UPDATE scan_results SET converted = 0 WHERE converted = 1 AND NOT {_converted}")
@@ -1227,6 +1251,24 @@ async def init_db():
                           "need converting again", flush=True)
         except Exception as exc:
             print(f"[DB] v0.10.0 clean-up realign skipped: {exc}", flush=True)
+
+        # v0.10.0 backfill: a discarded encode marked its file converted and
+        # not needing conversion too, so Add to Queue never converted it with
+        # another quality. Only files whose last conversion job was discarded:
+        # others can be Shrinkerr's own output under an outdated codec. Once.
+        if not _discarded_done:
+            try:
+                from backend.scanner import recompute_needs_conversion
+                flipped = await recompute_needs_conversion(db, await _source_codecs(db), only=f"""file_path IN (
+                    SELECT file_path FROM (SELECT file_path, {ENCODE_DISCARDED} AS discarded, MAX(completed_at) FROM jobs
+                        WHERE status = 'completed' AND job_type IN ('convert', 'combined') GROUP BY file_path)
+                    WHERE discarded)""")
+                await db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('_v0_10_0_discarded_encodes', '1')")
+                if flipped:
+                    print(f"[DB] v0.10.0 backfill: {flipped} file(s) whose conversion was discarded can be "
+                          "converted again", flush=True)
+            except Exception as exc:
+                print(f"[DB] v0.10.0 discarded-encode realign skipped: {exc}", flush=True)
 
         # v0.10.0: Dolby Vision profiles 7 / 8 convert where dovi_tool and
         # mkvmerge are installed (backend/dovi.py) — realign the scanned

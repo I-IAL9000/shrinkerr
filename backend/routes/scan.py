@@ -765,6 +765,7 @@ def _scan_worker_process(paths: list[str], db_path: str, progress_file: str, can
                 # skipped sweep is redone by the next full scan.
                 db.execute("PRAGMA busy_timeout=10000")
                 try:
+                    from backend.database import CONVERSION_JOB
                     _scope, _scope_params = prefix_clause([p.rstrip("/") + "/" for p in completed_paths])
                     cur = db.execute(
                         f"""UPDATE scan_results SET converted = 1,
@@ -775,12 +776,11 @@ def _scan_worker_process(paths: list[str], db_path: str, progress_file: str, can
                            WHERE converted = 0 AND ({_scope}) AND (
                                file_path IN (
                                    SELECT file_path FROM jobs
-                                   WHERE status = 'completed' AND job_type IN ('convert', 'combined') AND space_saved > 0
+                                   WHERE {CONVERSION_JOB}
                                )
                                OR file_path IN (
                                    SELECT original_file_path FROM jobs
-                                   WHERE status = 'completed' AND job_type IN ('convert', 'combined')
-                                   AND original_file_path IS NOT NULL AND space_saved > 0
+                                   WHERE {CONVERSION_JOB} AND original_file_path IS NOT NULL
                                )
                            )""",
                         _scope_params,
