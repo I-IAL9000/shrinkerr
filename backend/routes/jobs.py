@@ -418,19 +418,25 @@ async def _originals_setting(db) -> dict:
     return {"action": "delete"}
 
 
-def _job_savings(job: dict, row: dict, audio: list[dict], quality: dict) -> int:
+def _job_savings(job: dict, row: dict, audio: list[dict], quality: dict, landings=None) -> int:
     """About what a pending job saves: the removed tracks, and the video
     conversion at the quality it encodes with: its own, else its encoder's
     setting (`quality`: the settings rows). The default encoder's was used,
-    so an NVENC job beside a libx265 default was estimated at the CRF."""
+    so an NVENC job beside a libx265 default was estimated at the CRF. A job
+    with a VMAF target: at the quality its search probably chooses
+    (`landings`: vmaf_target.load_landings)."""
     from backend.encoding_estimates import _CRF_OFFSET, effective_cq, target_resolution
     from backend.savings_model import current
+    from backend.vmaf_target import MIN_DURATION
     size = row.get("file_size") or job.get("original_size") or 0
     remove = set(json.loads(job.get("audio_tracks_to_remove") or "[]"))
     removed = sum(t.get("size_estimate_bytes") or 0 for t in audio if t.get("stream_index") in remove)
     saved = min(removed, size)
     if job["job_type"] in ("convert", "combined"):
-        if (job.get("encoder") or "") == "libx265" and job.get("libx265_crf") is not None:
+        if landings and job.get("vmaf_target") and not 0 < (row.get("duration") or 0) < MIN_DURATION:
+            encoder = (job.get("encoder") or quality.get("default_encoder") or "nvenc").lower()
+            cq = landings.expected_cq(job["file_path"], job["vmaf_target"], encoder)
+        elif (job.get("encoder") or "") == "libx265" and job.get("libx265_crf") is not None:
             cq = job["libx265_crf"] - _CRF_OFFSET
         elif job.get("nvenc_cq") is not None:
             cq = job["nvenc_cq"]
@@ -444,7 +450,7 @@ def _job_savings(job: dict, row: dict, audio: list[dict], quality: dict) -> int:
 
 
 _JOB_PLAN_COLS = ("id, file_path, job_type, encoder, nvenc_cq, libx265_crf, target_resolution, original_size, "
-                  "audio_tracks_to_remove, subtitle_tracks_to_remove, direct_play, lossless_audio, output_codec")
+                  "audio_tracks_to_remove, subtitle_tracks_to_remove, direct_play, lossless_audio, output_codec, vmaf_target")
 
 
 def _dv_base(row: dict) -> Optional[str]:
@@ -516,12 +522,14 @@ async def pending_summary():
     the tracks it removes by language, the size and about what it saves, and
     what becomes of the originals."""
     from backend.encoding_estimates import load_quality_settings
+    from backend.vmaf_target import load_landings
     db = await connect_db()
     try:
         async with db.execute(f"SELECT {_JOB_PLAN_COLS} FROM jobs WHERE status = 'pending'") as cur:
             jobs = [dict(r) for r in await cur.fetchall()]
         rows = await _scan_rows_for(db, sorted({j["file_path"] for j in jobs}))
         quality = await load_quality_settings(db)
+        landings = await load_landings(db)
         originals = await _originals_setting(db)
         async with db.execute("SELECT value FROM settings WHERE key = 'default_encoder'") as cur:
             r = await cur.fetchone()
@@ -559,7 +567,7 @@ async def pending_summary():
             first = native_first(row, lists[0]) if row else None
             if first:
                 reorders[first] = reorders.get(first, 0) + 1
-            saved += _job_savings(job, row, audio, quality) if row else 0
+            saved += _job_savings(job, row, audio, quality, landings) if row else 0
         return {"jobs": len(jobs), "by_type": by_type, "by_encoder": by_encoder, "removals": removals,
                 "reorders": reorders, "total_size": total_size, "estimated_savings": saved}
 
@@ -577,6 +585,7 @@ async def job_plan(job_id: int):
     which updates the job."""
     from backend.converter import get_live_encoding_settings
     from backend.encoding_estimates import load_quality_settings
+    from backend.vmaf_target import load_landings
     db = await connect_db()
     try:
         async with db.execute(f"SELECT {_JOB_PLAN_COLS} FROM jobs WHERE id = ?", (job_id,)) as cur:
@@ -586,6 +595,7 @@ async def job_plan(job_id: int):
         job = dict(job)
         row = (await _scan_rows_for(db, [job["file_path"]], f"{_TRACK_COLS}, hdr_format, probe_json")).get(job["file_path"])
         quality = await load_quality_settings(db)
+        landings = await load_landings(db)
         originals = await _originals_setting(db)
         # The direct-play fixes it makes on its file (v0.10.0: a clean-up for
         # SRT copies read "Remux", "only the tracks change").
@@ -627,7 +637,7 @@ async def job_plan(job_id: int):
         "scan_id": row["id"], "job_type": job["job_type"], "audio": audio, "subtitles": subs,
         "native_first": reorder,  # the original language's audio moved first
         "file_size": row["file_size"] or 0,
-        "estimated_savings": _job_savings({**job, "job_type": "audio"} if kept_video else job, row, audio, quality),
+        "estimated_savings": _job_savings({**job, "job_type": "audio"} if kept_video else job, row, audio, quality, landings),
         "originals": originals,
         "direct_play": fixes, "image_subs_keep_original": keep_image_subs,
         "lossless": None if kept_video else _lossless_plan(job, audio, live),
@@ -2520,7 +2530,8 @@ async def _estimate_jobs_impl(payload: EstimateRequest):
         # A file's target is worked out as its job's is: Settings' values
         # with the rule's own over them (rule_actions.settings_overrides).
         from backend.rule_actions import settings_overrides
-        from backend.vmaf_target import DEFAULT_TARGET, MIN_DURATION, effective_target
+        from backend.vmaf_target import DEFAULT_TARGET, MIN_DURATION, effective_target, load_landings
+        landings = await load_landings(db)
 
         def _est_float(key: str, default: float) -> float:
             try:
@@ -2689,6 +2700,7 @@ async def _estimate_jobs_impl(payload: EstimateRequest):
             # The search runs on conversions, discs too, but not on files under
             # two minutes (convert_file, vmaf_target.find_quality); a file whose
             # length isn't known yet is counted.
+            expected_cq = None  # with a target: the quality its search probably chooses
             if jt in ("convert", "combined") and not 0 < file_dur < MIN_DURATION:
                 rule_target = rule.get("vmaf_target") if rule else None
                 chosen = payload.vmaf_target_override
@@ -2698,6 +2710,7 @@ async def _estimate_jobs_impl(payload: EstimateRequest):
                 if file_target is not None:
                     key = f"{file_target:g}"
                     vmaf_targets[key] = vmaf_targets.get(key, 0) + 1
+                    expected_cq = landings.expected_cq(fp, file_target, file_encoder)
                 elif (chosen is None and target_settings["vmaf_target_enabled"]
                       and rule_target is not None and float(rule_target) == 0):
                     # a rule's Off overriding Settings' target (with Settings' off there's nothing to override)
@@ -2747,7 +2760,8 @@ async def _estimate_jobs_impl(payload: EstimateRequest):
                 file_target = (payload.target_resolution_override if payload.target_resolution_override is not None
                                else (rule or {}).get("target_resolution") or est_settings.get("target_resolution"))
                 pct = savings_model.current().video_pct(
-                    savings_cq if savings_cq is not None else file_cq, file_size=row["file_size"] or 0,
+                    next(cq for cq in (expected_cq, savings_cq, file_cq) if cq is not None),
+                    file_size=row["file_size"] or 0,
                     duration=row["duration"], width=row["video_width"], height=row["video_height"],
                     codec=row.get("video_codec"), path=fp, target_resolution=file_target)
                 estimated_savings += int(row["file_size"] * pct)

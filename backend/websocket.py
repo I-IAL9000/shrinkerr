@@ -40,6 +40,7 @@ STEP_KEYS: dict[str, str] = {
     "VMAF retry": "steps.vmafRetry",
     "Reading image subtitles (OCR)…": "steps.readingImageSubs",
     "Extracting WebVTT subtitles…": "steps.extractingWebvtt",
+    "Adding the stereo track…": "steps.addingStereoTrack",
     "converting subtitles": "steps.convertingSubtitles",
     "fixing for direct play": "steps.fixingDirectPlay",
     "removing Dolby Vision": "steps.removingDolbyVision",

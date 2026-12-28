@@ -174,6 +174,7 @@ async def _pending_rows(speeds: dict) -> list[dict]:
     it — and its seconds of encoding; a cleanup is a short remux."""
     from backend.encoding_estimates import load_quality_settings
     from backend.routes.jobs import _JOB_PLAN_COLS, _job_savings, _scan_rows_for
+    from backend.vmaf_target import load_landings
     db = await connect_db()
     try:
         async with db.execute(f"SELECT {_JOB_PLAN_COLS} FROM jobs WHERE status = 'pending' "
@@ -181,6 +182,7 @@ async def _pending_rows(speeds: dict) -> list[dict]:
             jobs = [dict(r) for r in await cur.fetchall()]
         rows = await _scan_rows_for(db, sorted({j["file_path"] for j in jobs}))
         quality = await load_quality_settings(db)
+        landings = await load_landings(db)
     finally:
         await db.close()
     out = []
@@ -191,7 +193,7 @@ async def _pending_rows(speeds: dict) -> list[dict]:
         except (ValueError, TypeError):
             audio = []
         speed = speeds["libx265" if job.get("encoder") == "libx265" else "nvenc"]
-        out.append({"job_id": job["id"], "file_path": job["file_path"], "savings": _job_savings(job, row, audio, quality),
+        out.append({"job_id": job["id"], "file_path": job["file_path"], "savings": _job_savings(job, row, audio, quality, landings),
                     "seconds": 30.0 if job["job_type"] == "audio" else max(30.0, (row.get("duration") or 0) * speed)})
     return out
 

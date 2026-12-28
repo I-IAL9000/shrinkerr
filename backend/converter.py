@@ -3266,6 +3266,69 @@ async def _mark_source_corrupt(path: str, info: dict) -> None:
         print(f"[CONVERT] Failed to mark source corrupt (non-fatal): {_exc}", flush=True)
 
 
+async def _fix_disc_tracks(encode: str, settings: dict, duration: float,
+                           proc_callback: Optional[Callable] = None) -> None:
+    """A disc's image subtitles read into SRT tracks and its stereo
+    compatibility track (Dec 2026), as a file's conversion makes them — from
+    the finished `encode` (replaced), whose streams are the probe's: the
+    disc's own aren't. Without the room or a complete result, the encode
+    stays as it is."""
+    from backend.audio import build_remux_cmd
+    from backend.image_sub_ocr import image_subs_to_srt, ocr_workdir, srt_plan
+    from backend.scanner import probe_file
+    probe = await probe_file(encode) or {}
+    audio = probe.get("audio_tracks") or []
+    subs = [t for t in probe.get("subtitle_tracks") or [] if not t.get("external")]
+    compat = compat_track_plan(audio, settings)
+    plan = srt_plan(subs) if settings.get("image_subs_to_srt") else []
+    if not compat and not plan:
+        return
+    out = Path(encode)
+    if shutil.disk_usage(out.parent).free < out.stat().st_size * 1.05:
+        print("[CONVERT] No room to add the disc's SRT / compatibility tracks: left out", flush=True)
+        return
+    fixed = out.with_name(out.name.replace(".converting.", ".remuxing."))
+    if fixed == out:
+        fixed = out.with_name(out.stem + ".remuxing.mkv")
+    work = await asyncio.to_thread(ocr_workdir, encode) if plan else None
+    try:
+        srts = await image_subs_to_srt(encode, plan, work) if plan else []
+        if plan:
+            print(f"[CONVERT] {len(srts)} of {len(plan)} image subtitle(s) read into SRT", flush=True)
+        if not compat and not srts:
+            return
+        replaced = set() if settings.get("image_subs_keep_original", True) else {s["stream_index"] for s in srts}
+        cmd = build_remux_cmd(
+            encode, str(fixed), [t["stream_index"] for t in audio],
+            keep_subtitle_indices=[t["stream_index"] for t in subs if t["stream_index"] not in replaced],
+            external_subtitle_files=srts or None,
+            subtitle_stream_codecs={t["stream_index"]: t.get("codec") or "" for t in subs}, compat_track=compat)
+        proc = await asyncio.create_subprocess_exec(
+            cmd[0], "-v", "error", "-nostdin", *cmd[1:],
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        if proc_callback:
+            proc_callback(proc)
+        try:
+            _, err = await asyncio.wait_for(proc.communicate(), timeout=settings.get("ffmpeg_timeout", 21600))
+        except BaseException:
+            if proc.returncode is None:
+                proc.kill()
+            raise
+        lines = (err or b"").decode(errors="replace").splitlines()
+        failure = (f"ffmpeg exited with code {proc.returncode}: {' '.join(lines[-3:])}" if proc.returncode
+                   else ((await _truncation_failure(encode, str(fixed), duration, None, lines)) or {}).get("error"))
+        if failure:
+            print(f"[CONVERT] Couldn't add the disc's SRT / compatibility tracks: {failure}", flush=True)
+            return
+        out.unlink()  # never rename onto an existing file (an SMB share's recycle bin keeps it)
+        os.rename(fixed, out)
+    finally:
+        if out.exists():  # else `fixed` is the only copy left
+            fixed.unlink(missing_ok=True)
+        if work:
+            shutil.rmtree(work, ignore_errors=True)
+
+
 async def convert_file(
     input_path: str,
     encoder: str,
@@ -3991,8 +4054,8 @@ async def convert_file(
     external_sub_files = external_subs if external_subs is not None else await external_subs_to_merge(input_path)
 
     # v0.10.0: a stereo compatibility track, from the main kept track (after
-    # any pre-strip pass, whose re-probe set the stream indices). Not for
-    # discs: their stream indices aren't the probe's.
+    # any pre-strip pass, whose re-probe set the stream indices). A disc's
+    # stream indices aren't the probe's: made from its encode (_fix_disc_tracks).
     compat_track = None if disc_type else compat_track_plan(
         audio_streams_to_keep if audio_streams_to_keep is not None else (probe_audio_tracks or []), live_settings)
     if compat_track:
@@ -4000,8 +4063,8 @@ async def convert_file(
               f"{', loudness-normalised' if compat_track['loudnorm'] else ''})", flush=True)
 
     # v0.10.0: kept image subtitles (PGS / VobSub) read into SRT tracks with
-    # OCR and merged like sidecars. Not for discs (their subtitle streams
-    # aren't the probe's), after a pre-strip (indices changed) or for a
+    # OCR and merged like sidecars. Not for discs (from their encode, as the
+    # stereo track), after a pre-strip (indices changed) or for a
     # command preview.
     ocr_subs: list[dict] = []
     ocr_dir: str | None = None
@@ -5423,6 +5486,18 @@ async def convert_file(
     # hidden .shrinkerr-review/ folder beside its destination until it's
     # approved; finalize_review places it then.
     encode_time = time.monotonic() - encode_start_time
+    if disc_type and any(live_settings.get(k) for k in ("image_subs_to_srt", "audio_compat_track", "compat_for_direct_play")):
+        try:
+            await _with_step(progress_callback, "Reading image subtitles (OCR)…" if live_settings.get("image_subs_to_srt")
+                             else "Adding the stereo track…",
+                             _fix_disc_tracks(temp_path, live_settings, duration, proc_callback))
+        except Exception as exc:
+            print(f"[CONVERT] The disc's SRT / compatibility tracks were left out: {type(exc).__name__}: {exc}", flush=True)
+        if is_cancelled and is_cancelled():  # its remux was killed: nothing is placed
+            temp.unlink(missing_ok=True)
+            return {"success": False, "output_path": None, "space_saved": 0, "error": "Cancelled"}
+        output_size = temp.stat().st_size
+        space_saved = original_size - output_size
     success = {
         "success": True,
         "space_saved": space_saved,

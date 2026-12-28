@@ -123,8 +123,15 @@ async def load_quality_settings(db) -> dict:
 
 
 async def load_effective_cq(db) -> int:
-    """effective_cq() from an open database connection."""
-    return effective_cq(await load_quality_settings(db))
+    """effective_cq() from an open database connection — with Settings' VMAF
+    target on, the quality its searches land at instead (Dec 2026)."""
+    from backend.queue import _target_when_queued
+    from backend.vmaf_target import load_landings
+    values = await load_quality_settings(db)
+    target = await _target_when_queued(db)
+    if target:
+        return (await load_landings(db)).expected_cq("", target, (values.get("default_encoder") or "nvenc").lower())
+    return effective_cq(values)
 
 
 # Settings → Video → Target Resolution, for the estimates of files with no

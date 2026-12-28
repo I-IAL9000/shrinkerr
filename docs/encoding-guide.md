@@ -587,6 +587,9 @@ files can't skew it.
 - It learns from conversions that kept the audio as it was, encoded HEVC
   and used a fixed quality (not a VMAF target), so the size change is the
   video's. An output that came out larger counts as no savings.
+- With a VMAF target, a file is estimated at the quality the searches land
+  at: its folder's last one, else the middle of the others from the last 90
+  days, else a typical one.
 - The estimates update within about ten minutes of conversions finishing,
   and within a minute of a change to the default quality.
 - Add to Queue and Settings → Video → Conversion Guide say how many

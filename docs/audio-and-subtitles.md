@@ -142,7 +142,8 @@ track in the same language, titled "OCR" (or the image track's title plus
   stays as it is (the log says so); an unlabelled one is read in English.
 - **Time:** a few minutes per track — the whole track is read. The job
   shows "Reading image subtitles (OCR)…" meanwhile.
-- Discs (VIDEO_TS / BDMV folders and ISOs) aren't included.
+- Discs (VIDEO_TS / BDMV folders and ISOs) get them too, read from the
+  finished conversion.
 
 ## Sidecar subtitles
 

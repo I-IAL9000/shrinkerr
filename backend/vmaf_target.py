@@ -45,6 +45,9 @@ KNEE_POINTS = 1.0
 # A first guess's slope (next_cq): VMAF points per CQ step near the target —
 # the maintainer's films lost 0.5 to 0.9 a step around 93.
 GUESS_SLOPE = 0.6
+# Where a search usually lands, for the estimates until there are landings to
+# go by: the middle of the maintainer's films (CQ 25 to 33 for a target of 93).
+TYPICAL_CQ, TYPICAL_TARGET = 29, 93
 # The furthest one round moves from the nearest CQ scored (next_cq).
 MAX_JUMP = 8
 # A better quality that scores less than this more is no better (next_cq).
@@ -262,6 +265,42 @@ async def remembered_cq(db, file_path: str, target: float, encoder: str, output_
     ) as cur:
         landings = [float(r[0]) for r in await cur.fetchall()]
     return statistics.median(landings) if len(landings) >= MIN_LANDINGS else None
+
+
+class Landings:
+    """What load_landings read: where searches land, for the estimates."""
+
+    def __init__(self, rows: list[tuple]):
+        self._folder = {(folder, target, encoder): cq for folder, target, encoder, cq in rows}
+        self._rows = rows
+        self._elsewhere: dict[tuple, float] = {}
+
+    def expected_cq(self, file_path: str, target: float, encoder: str) -> int:
+        """The CQ a search for `target` will probably choose for the file:
+        where its folder's last one landed; else the median of the others';
+        else of the other targets', moved to this one; else a typical one.
+        (Dec 2026: estimates took the job's own CQ, which the search
+        replaces — 95 % for a remux held to VMAF 95.)"""
+        own = self._folder.get((os.path.dirname(file_path), target, encoder))
+        if own is not None:
+            return round(own)
+        if (target, encoder) not in self._elsewhere:
+            mine = [(t, cq) for _, t, e, cq in self._rows if e == encoder]
+            same = [cq for t, cq in mine if t == target]
+            pool = same if len(same) >= MIN_LANDINGS else [cq + (t - target) / GUESS_SLOPE for t, cq in mine]
+            cq = (statistics.median(pool) if len(pool) >= MIN_LANDINGS
+                  else TYPICAL_CQ + (TYPICAL_TARGET - target) / GUESS_SLOPE)
+            self._elsewhere[target, encoder] = min(CQ_WORST, max(CQ_BEST, cq))
+        return round(self._elsewhere[target, encoder])
+
+
+async def load_landings(db) -> Landings:
+    """Where the searches of the last MEMORY_DAYS landed, encoding HEVC (the
+    savings estimates are HEVC's)."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=MEMORY_DAYS)).isoformat()
+    async with db.execute("SELECT folder, target, encoder, cq FROM vmaf_target_memory "
+                          "WHERE output_codec = 'hevc' AND updated_at >= ?", (cutoff,)) as cur:
+        return Landings([tuple(r) for r in await cur.fetchall()])
 
 
 async def remember(db, file_path: str, target: float, encoder: str, output_codec: str, cq: float) -> None:

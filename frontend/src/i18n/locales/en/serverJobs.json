@@ -15,6 +15,7 @@
     "healthCheckInline": "health check ($t(serverJobs:labels.healthMode.{{mode}}))",
     "readingImageSubs": "Reading image subtitles (OCR)…",
     "extractingWebvtt": "Extracting WebVTT subtitles…",
+    "addingStereoTrack": "Adding the stereo track…",
     "convertingSubtitles": "converting subtitles",
     "vmafTargetSearch": "Finding the quality for the VMAF target…",
     "vmafTargetRound": "VMAF target: {{quality}} (round {{round}})",
