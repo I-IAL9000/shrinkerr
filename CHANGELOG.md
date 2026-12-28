@@ -90,7 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Add to Queue converts files whose conversion was discarded**: one that came out larger, missed the minimum VMAF or couldn't keep its HDR marked the file converted, so adding it again never converted it. Files marked that way are put right once, at start-up.
-- **A file that's already converted isn't converted twice when the Scanner is out of date**: the job checks the file's codec before it starts, corrects the Scanner and does only the track clean-up. Re-encode still converts it.
+- **A file the Scanner was wrong about still gets its track clean-up**: when it's converted already, the job corrects the Scanner (as in 0.9.165) and then does the clean-up.
 - **Policies and Free space… leave out files whose conversion was discarded**: a policy could choose the same ones every night and queue nothing.
 - **Remote workers clean up when the conversion isn't used**: when the converted file came out larger, or couldn't keep the HDR, a worker left out the track removal too, and the server never noted "came out larger" or offered Keep anyway.
 - **A track clean-up on a remote worker no longer marks the file as converted**: a file still to convert was then never converted.
@@ -102,9 +102,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **"Queue Complete" waits for the last job**: with several jobs at once it was sent while others were still running, and again after each.
 - **`GET /api/webhooks/status`** always answered with an error 500.
 - **Downloads from the NZBGet / SABnzbd scripts skip "Wait after an import"**: they aren't imported yet, so the wait only held the download client up.
-- **Select all in the Scanner keeps to the search**: with a title searched for, it selected everything in the filter, so Ignore, Trash or Add to Queue reached titles that weren't shown.
-- **A rescan no longer marks converted files as files to convert** when HEVC is ticked under Convert from; Add to Queue and policies could encode Shrinkerr's own output a second time.
-- **Restoring a backup on a busy server restores all of it**: with the database in use, the old one's log could be replayed onto the restored one, keeping the old data or damaging the file.
 - **Activity no longer lists "[backfill] sentinel"**, an internal note, as an event, and events made from older jobs lose their "[backfill]" prefix.
 - **The demo's folders look like real ones**: its Doctor said they weren't found, and the Dashboard showed 0 B free.
 - **Rules keep working when Plex, Jellyfin or Emby is down during a sync**: the sync, every 3 hours, deleted the saved labels, collections, genres, tags and watched statuses and stored nothing, so a rule on one ("ignore" included) stopped matching until the next sync that worked. What can't be read stays as it was, and Sync from Plex says when Plex can't be reached.
@@ -255,6 +252,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A file stays listed when a folder listing misses it**: the watcher deleted a restored ISO's row because the NAS's listing of its folder left it out for a moment; it came back ten minutes later as a new file. A file still on disk keeps its row.
 - An ISO's Added date is its own; it took its media folder's.
 - **The remote worker command starts with media folders under different top-level folders**: it mounted the library at "/", which Docker refuses; each top-level folder is mounted where the server sees it, with its own field for where it is on the worker.
+
+## [0.9.165] — 2026-12-28
+
+### Fixed
+- **A file that's already converted isn't converted twice when the Scanner is out of date**: when the Scanner still had a file's old codec, Add to Queue encoded Shrinkerr's own HEVC output a second time. The job now looks at the file first, on the server and for remote workers, corrects the Scanner and leaves the file alone; tracks still to remove show up in the Scanner. Re-encode still converts it.
+- **A rescan no longer marks converted files as files to convert** when HEVC is ticked under Convert from.
+- **Select all in the Scanner keeps to the search**: with a title searched for, or an advanced search, Add to Queue and the health checks took everything in the filter, and Trash files and Remove could take files in folders you had open before searching.
+- **Restoring a backup on a busy server restores all of it**: with the database in use, the old one's log could be replayed onto the restored one, keeping the old data or damaging the file.
 
 ## [0.9.164] — 2026-12-27
 
