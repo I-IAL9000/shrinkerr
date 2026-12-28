@@ -188,7 +188,10 @@ Fixing Hi10P means converting, so it's left out with **Cleanup only**.
 
 **Fix for direct play when converting** (Settings → Video) ticks it in Add
 to Queue, and conversions queued another way (new downloads, policies) also
-make the fixes their files need.
+make the fixes their files need. A file queued automatically (a new file or
+download, or a policy's) that isn't converted still gets its WebVTT subtitles
+turned into SRT. New files need **Auto-queue new files** (Settings →
+Automation).
 
 Rules and the conversion filters (minimum size, bitrate limits) don't stop
 a fix. A file still hardlinked by a torrent client, or in a Maintainerr

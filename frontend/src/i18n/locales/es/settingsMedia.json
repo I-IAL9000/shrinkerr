@@ -89,8 +89,8 @@
     "always": "(siempre)",
     "convertFromHelp": "Selecciona qué códecs de origen se convertirán al códec de destino.",
     "directPlayOnConvert": "Arreglar para reproducción directa al convertir",
-    "directPlayOnConvertHelp": "Marca \"Arreglar para reproducción directa\" en Añadir a la cola, y cada conversión que se pone en cola de otra forma (descargas nuevas, políticas) también hace sus arreglos donde el archivo los necesita: copias SRT de los subtítulos de imagen (PGS, VobSub, DVB) y una pista estéreo de compatibilidad cuando el audio del idioma principal no es AAC, AC3, E-AC3 ni MP3.",
-    "directPlayOnConvertSummary": "Cada conversión añade también copias SRT de los subtítulos de imagen y una pista estéreo donde haga falta.",
+    "directPlayOnConvertHelp": "Marca \"Arreglar para reproducción directa\" en Añadir a la cola, y cada conversión que se pone en cola de otra forma (descargas nuevas, políticas) también hace sus arreglos donde el archivo los necesita: copias SRT de los subtítulos de imagen (PGS, VobSub, DVB) y una pista estéreo de compatibilidad cuando el audio del idioma principal no es AAC, AC3, E-AC3 ni MP3. En los archivos que se ponen en cola automáticamente (archivos nuevos, políticas), los subtítulos WebVTT también se convierten en SRT cuando no hace falta convertir el vídeo: es posible que Plex en iOS y Apple TV no reproduzca un archivo que los tenga.",
+    "directPlayOnConvertSummary": "Cada conversión añade también copias SRT de los subtítulos de imagen y una pista estéreo donde haga falta. Los archivos nuevos con subtítulos WebVTT se arreglan aunque no se conviertan.",
     "scale": {
       "highestQuality": "{{value}} (máxima calidad)",
       "smallestFile": "{{value}} (archivo más pequeño)",

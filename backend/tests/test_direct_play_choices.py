@@ -138,3 +138,58 @@ async def test_an_old_container_converted_anyway_isnt_called_a_remux(library):
         await db.execute("UPDATE scan_results SET needs_conversion = 1 WHERE file_path LIKE '%Old.avi'")
         await db.commit()
     assert (await estimate_jobs(request))["direct_play_container"] == {"remux": 0, "convert": 1}
+
+
+async def _automatic(db_path, monkeypatch, how="new", **settings):
+    """The jobs the watcher (or a policy) queues, with these settings."""
+    import backend.routes.jobs as jobs_route
+    from backend.queue import JobQueue
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute("DELETE FROM jobs")
+        for k, v in settings.items():
+            await db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
+        await db.commit()
+    if how == "new":
+        await jobs_route.queue_new_files(list(FILES), 0, JobQueue(db_path))
+    else:  # a policy, as run_policy queues its view's files
+        await jobs_route.add_jobs_from_scan(jobs_route.BulkQueueFromScanRequest(
+            file_paths=["/m/Vtt (2020)/Vtt.mkv"], automatic=True))
+    async with aiosqlite.connect(db_path) as db:
+        async with db.execute("SELECT file_path, job_type, direct_play FROM jobs") as cur:
+            return {_short(p): (t, dp) for p, t, dp in await cur.fetchall()}
+
+
+@pytest.mark.parametrize("how", ["new", "policy"])
+@pytest.mark.asyncio
+async def test_webvtt_is_fixed_automatically_with_the_setting_on(library, monkeypatch, how):
+    """A new file with WebVTT subtitles may not play at all, so it's fixed
+    even when nothing else needs doing (Dec 2026). The other fixes stay with
+    the conversions."""
+    on = {"direct_play_on_convert": "true"}
+    assert await _automatic(library, monkeypatch, how, **on) == {"Vtt.mkv": ("audio", "webvtt")}
+    # The conversion filters govern conversion, not this.
+    assert await _automatic(library, monkeypatch, how, min_file_size_mb="1000", **on) == {"Vtt.mkv": ("audio", "webvtt")}
+    async with aiosqlite.connect(library) as db:
+        await db.execute("UPDATE scan_results SET needs_conversion = 1 WHERE file_path LIKE '%Vtt.mkv'")
+        await db.commit()
+    # (too small to convert: the fix alone; else the conversion makes every fix)
+    assert await _automatic(library, monkeypatch, how, **on) == {"Vtt.mkv": ("audio", "webvtt")}
+    assert await _automatic(library, monkeypatch, how, min_file_size_mb="0", **on) == {"Vtt.mkv": ("convert", 1)}
+
+
+@pytest.mark.asyncio
+async def test_webvtt_isnt_fixed_automatically_with_the_setting_off(library, monkeypatch):
+    assert await _automatic(library, monkeypatch, direct_play_on_convert="false") == {}
+
+
+@pytest.mark.asyncio
+async def test_a_skip_rule_keeps_the_automatic_fix_away(library, monkeypatch):
+    """"Skip" is do nothing; "ignore" still cleans up, so it's fixed."""
+    import backend.routes.rules as rules_route
+    await rules_route.create_rule(rules_route.RuleCreate(
+        name="R", action="skip", match_conditions=[rules_route.MatchCondition(type="directory", value="/m/Vtt (2020)")]))
+    assert await _automatic(library, monkeypatch, direct_play_on_convert="true") == {}
+    async with aiosqlite.connect(library) as db:
+        await db.execute("UPDATE encoding_rules SET action = 'ignore'")
+        await db.commit()
+    assert await _automatic(library, monkeypatch, direct_play_on_convert="true") == {"Vtt.mkv": ("audio", "webvtt")}

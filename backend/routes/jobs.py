@@ -709,6 +709,16 @@ async def _jobs_from_scan(file_paths: list[str], payload: BulkQueueFromScanReque
         if payload.direct_play:
             from backend.direct_play import problems_for
             direct_play = _direct_play_fixing(await problems_for(db, file_paths), payload)
+        # Queued automatically with "Fix for direct play when converting" on
+        # (Dec 2026): a file with WebVTT subtitles is fixed even when it isn't
+        # converted — Plex on iOS and Apple TV may not play it at all. The
+        # other problems only make servers transcode: the conversions' fixes.
+        webvtt: set[str] = set()
+        if payload.direct_play is None and (new_files or payload.automatic):
+            from backend.direct_play import problems_for
+            from backend.queue import _direct_play_by_default
+            if await _direct_play_by_default(db):
+                webvtt = {fp for fp, found in (await problems_for(db, file_paths)).items() if "webvtt" in found}
 
         # Ignored files (by hand, their folder or a skip rule) get only their
         # clean-up, as an "ignore" rule's do — never a conversion (v0.10.0;
@@ -762,7 +772,7 @@ async def _jobs_from_scan(file_paths: list[str], payload: BulkQueueFromScanReque
                             # Below the minimum — savings too small
                             or (min_bitrate_bps > 0 and duration > 0 and bitrate < min_bitrate_bps))
                 if filtered:
-                    if not explicit_fix:
+                    if not explicit_fix and fp not in webvtt:
                         continue
                     skip_conversion = True  # the fix is still made, without the conversion
 
@@ -807,6 +817,9 @@ async def _jobs_from_scan(file_paths: list[str], payload: BulkQueueFromScanReque
             # win, so a Blu-ray ISO or an AVC remux with DTS was only remuxed.
             if job_type not in ("convert", "combined") and problems and "video" not in problems:
                 job_type = "audio"
+            if job_type is None and fp in webvtt:
+                job_type = "audio"
+            fixes_webvtt = job_type == "audio" and fp in webvtt
             if job_type is None and dovi.remux_outcome(row.get("hdr_format")) == "removed":
                 job_type = "audio"  # the clean-up drops its Dolby Vision ("Convert to HDR10", v0.10.0)
             # A disc can't be remuxed: its tracks go only by converting it. One
@@ -825,7 +838,7 @@ async def _jobs_from_scan(file_paths: list[str], payload: BulkQueueFromScanReque
                 elif payload.cleanup_only:
                     print(f"[QUEUE] Skipped {fp} (cleanup_only: no audio/sub work to do)", flush=True)
                 continue
-            if new_files and job_type == "audio" and not has_audio_work:
+            if new_files and job_type == "audio" and not has_audio_work and not fixes_webvtt:
                 continue  # nothing to do: only an explicit Add to Queue remuxes it
 
             # Apply encoding rule overrides (if any)
@@ -889,7 +902,8 @@ async def _jobs_from_scan(file_paths: list[str], payload: BulkQueueFromScanReque
                 **({"nvenc_aq": payload.nvenc_aq_override}
                    if payload.nvenc_aq_override and job_type in ("convert", "combined") else {}),
                 # The fixes it makes ("" = none chosen); None: the setting's
-                "direct_play": None if payload.direct_play is None else ",".join(sorted(problems)),
+                "direct_play": "webvtt" if fixes_webvtt else None if payload.direct_play is None
+                else ",".join(sorted(problems)),
                 "audio_codec": audio_codec,
                 "audio_bitrate": audio_bitrate,
                 "priority": max(0, min(2, payload.priority_override)) if payload.priority_override is not None

@@ -89,8 +89,8 @@
     "always": "(always)",
     "convertFromHelp": "Select which source codecs should be converted to the target codec.",
     "directPlayOnConvert": "Fix for direct play when converting",
-    "directPlayOnConvertHelp": "Ticks \"Fix for direct play\" in Add to Queue, and every conversion queued another way (new downloads, policies) also makes its fixes where the file needs them: SRT copies of image subtitles (PGS, VobSub, DVB) and a stereo compatibility track when the main language's audio isn't AAC, AC3, E-AC3 or MP3.",
-    "directPlayOnConvertSummary": "Every conversion also adds SRT copies of image subtitles and a stereo track where needed.",
+    "directPlayOnConvertHelp": "Ticks \"Fix for direct play\" in Add to Queue, and every conversion queued another way (new downloads, policies) also makes its fixes where the file needs them: SRT copies of image subtitles (PGS, VobSub, DVB) and a stereo compatibility track when the main language's audio isn't AAC, AC3, E-AC3 or MP3. Files queued automatically (new files, policies) also get their WebVTT subtitles turned into SRT when they don't need converting: Plex on iOS and Apple TV may not play a file that has them.",
+    "directPlayOnConvertSummary": "Every conversion also adds SRT copies of image subtitles and a stereo track where needed. New files with WebVTT subtitles are fixed even when they aren't converted.",
     "scale": {
       "highestQuality": "{{value}} (Highest quality)",
       "smallestFile": "{{value}} (Smallest file)",
