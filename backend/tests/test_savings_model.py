@@ -27,7 +27,7 @@ def left(cq):
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     monkeypatch.setattr(sm, "_model", sm.SavingsModel())
-    monkeypatch.setattr(sm, "_state", {"counter": None, "built": 0.0, "cq": None, "target": None, "searched": False})
+    monkeypatch.setattr(sm, "_state", {"counter": None, "built": 0.0, "cq": None, "target": None, "searched": None})
 
 
 def test_bands_and_codecs():
@@ -125,13 +125,33 @@ def test_conversions_with_a_vmaf_target_teach_it():
     film = dict(file_size=int(3.5 * GB), duration=HOUR, width=1920, height=1080, codec="h264", path="/m/S01E01 WEBDL.mkv")
     assert sm.file_groups(*(film[k] for k in ("file_size", "duration", "width", "height", "codec", "path"))) == web
     plain = sm.fit(_library())
-    assert plain.video_pct(27, searched=True, **film) == plain.video_pct(27, **film)  # none yet
-    model = sm.fit(_library() + [(0.53 * 1.2, 27, web, None, True)] * 300)
+    assert plain.video_pct(27, searched=95.0, **film) == plain.video_pct(27, **film)  # none yet
+    model = sm.fit(_library() + [(0.53 * 1.2, 27, web, None, 95.0)] * 300)
     assert model.samples == len(_library()) + 300
-    assert 1 - model.video_pct(27, searched=True, **film) == pytest.approx(0.53 * 1.2, abs=0.02)
+    assert 1 - model.video_pct(27, searched=95.0, **film) == pytest.approx(0.53 * 1.2, abs=0.02)
     assert 1 - model.video_pct(27, **film) == pytest.approx(0.53, abs=0.02)  # a fixed quality's doesn't move
-    only = sm.fit([(0.2, 28, (4, "remux", "h264"), None, True)] * 200)  # every conversion has one
-    assert only.video_pct(28, searched=True, **REMUX) == pytest.approx(0.8, abs=0.02)
+    only = sm.fit([(0.2, 28, (4, "remux", "h264"), None, 95.0)] * 200)  # every conversion has one
+    assert only.video_pct(28, searched=95.0, **REMUX) == pytest.approx(0.8, abs=0.02)
+
+
+def test_a_search_that_has_not_run_yet():
+    """Where it will land isn't known, only where searches usually do. The
+    films that need a low CQ save far less, so an estimate at the usual CQ
+    was 22 % too high over 1,377 conversions: it's what the conversions with
+    a target saved, by kind of file. Where the folder's own last search
+    landed, it's that CQ's."""
+    web, bluray = (2, "webdl", "h264"), (3, "bluray", "h264")
+    film = dict(file_size=8 * GB, duration=HOUR, width=1920, height=1080, codec="h264", path="/m/Film BluRay x264.mkv")
+    landed = [(0.45, 28, bluray, None, 95.0)] * 60 + [(0.85, 20, bluray, None, 95.0)] * 40
+    model = sm.fit(_library() + landed + [(0.6, 28, web, None, 95.0)] * 100)
+    there = 1 - model.video_pct(28, searched=95.0, **film)
+    guessed = 1 - model.video_pct(28, searched=95.0, guessed=True, **film)
+    # the recent landings' median moved a step: the same conversions, the same guess
+    assert 1 - model.video_pct(27, searched=95.0, guessed=True, **film) == guessed
+    middle = (0.45 ** 0.6) * (0.85 ** 0.4)
+    assert guessed == pytest.approx(middle, abs=0.03) and there < guessed - 0.05
+    plain = sm.fit(_library())  # no search yet: the same
+    assert plain.video_pct(28, searched=95.0, guessed=True, **film) == plain.video_pct(28, **film)
 
 
 def _row(**kw):
@@ -142,10 +162,11 @@ def _row(**kw):
 
 
 def test_which_jobs_teach_it():
-    assert sm.sample(_row()) == (0.25, 20, (3, "bluray", "h264"), None, False)
+    assert sm.sample(_row()) == (0.25, 20, (3, "bluray", "h264"), None, None)
     assert sm.sample(_row(encoder="libx265", cq=None, crf=24))[:2] == (0.25, 22)
     assert sm.sample(_row(out_size=9 * GB))[0] == 1  # a discarded larger output: no savings
-    assert sm.sample(_row(cq=26, vmaf_target='{"cq": 26}')) == (0.25, 26, (3, "bluray", "h264"), None, True)
+    assert sm.sample(_row(cq=26, vmaf_target='{"target": 95.0, "cq": 26}')) == (
+        0.25, 26, (3, "bluray", "h264"), None, 95.0)
     for skipped in (dict(output_codec="av1"), dict(audio_tracks_to_remove="[2]"),
                     dict(in_size=0), dict(out_size=None)):
         assert sm.sample(_row(**skipped)) is None, skipped

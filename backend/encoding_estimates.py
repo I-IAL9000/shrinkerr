@@ -155,19 +155,19 @@ async def load_target_resolution(db) -> str | None:
     return row[0] if row and row[0] and row[0] != "copy" else None
 
 
-# Whether Settings' VMAF target chooses the quality (load_effective_cq), for
-# the same estimates (savings_model.tick keeps it current too).
-_searched = False
+# Settings' VMAF target, whose search chooses the quality (load_effective_cq),
+# for the same estimates (savings_model.tick keeps it current too).
+_searched: float | None = None
 
 
-def set_searched(value: bool) -> None:
+def set_searched(value: float | None) -> None:
     global _searched
     _searched = value
 
 
-async def load_searched(db) -> bool:
+async def load_searched(db) -> float | None:
     from backend.queue import _target_when_queued
-    return bool(await _target_when_queued(db))
+    return await _target_when_queued(db) or None
 
 
 def video_conv_savings_bytes(file_size: int, cq: int, **features) -> int:
@@ -179,6 +179,7 @@ def video_conv_savings_bytes(file_size: int, cq: int, **features) -> int:
     from backend.savings_model import current
     features.setdefault("target_resolution", _target_resolution)
     features.setdefault("searched", _searched)
+    features.setdefault("guessed", True)
     return int(file_size * current().video_pct(cq, file_size=file_size, **features))
 
 

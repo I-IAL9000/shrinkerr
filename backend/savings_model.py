@@ -11,7 +11,11 @@ file it leaves):
   WEB-DL, HDTV, DVD, from the name), then its codec. A 30 Mb/s remux shrinks
   far more than a 4 Mb/s WEB-DL;
 - one for conversions with a VMAF target: the search picks a low CQ for the
-  titles that need it, so at the same CQ they come out larger.
+  titles that need it, so at the same CQ they come out larger;
+- and, before the search has run, one per kind of file for what those
+  conversions left against the estimate at the CQ searches usually choose:
+  the low CQs save far less than the high ones save more (their total was
+  22 % too high without it, 6 % with it).
 
 Factors on the savings themselves (until Dec 2026) went over 100 %: remuxes
 that saved 74 % at CQ 25 were all estimated at the 95 % cap from CQ 27 up,
@@ -43,6 +47,7 @@ import bisect
 import json
 import math
 import re
+import statistics
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
@@ -54,6 +59,7 @@ from backend.encoding_estimates import (
 )
 from backend.resolution import tag_height
 from backend.scan_filters import release_source
+from backend.vmaf_target import DEFAULT_TARGET
 
 K = 10                                  # pseudo-samples pulling a group toward its parent
 BPP_BANDS = (0.05, 0.1, 0.2, 0.4)       # bits per pixel (at 24 fps): 5 bands
@@ -136,39 +142,53 @@ class SavingsModel:
     resize_alpha: float = RESIZE_ALPHA
     # The factor of conversions with a VMAF target.
     searched: float = 1.0
+    # On top of it when the CQ is only where searches usually land; per
+    # groups, as `factors`. Learned at `usual`: VMAF target → its CQ.
+    guessed: dict = field(default_factory=dict)
+    usual: dict = field(default_factory=dict)
 
     def factor(self, groups: tuple = ()) -> float:
         """The factor of the narrowest of `groups` the model learned."""
-        f = self.factors.get((), 1.0)
-        for depth in range(1, len(groups) + 1):
-            if groups[:depth] not in self.factors:
-                break
-            f = self.factors[groups[:depth]]
-        return f
+        return _narrowest(self.factors, groups, 1.0)
 
     def cq_factor(self, cq: int) -> float:
         """Between two learned CQs a straight line; past them the nearest
         one's; none learned: 1."""
         return _between(self.by_cq, cq, 1.0)
 
-    def left(self, cq: int, groups: tuple = (), searched: bool = False) -> float:
+    def left(self, cq: int, groups: tuple = (), searched: float | None = None, guessed: bool = False) -> float:
         """The share of the file a conversion at `cq` leaves, not resized."""
+        if searched and guessed:
+            cq = self.usual.get(searched, cq)
         share = (1 - cq_to_savings_pct(cq)) * self.cq_factor(cq) * self.factor(groups)
-        return min(1.0, max(1 - MAX_PCT, share * (self.searched if searched else 1.0)))
+        if searched:
+            share *= self.searched * (_narrowest(self.guessed, groups, 1.0) if guessed else 1.0)
+        return min(1.0, max(1 - MAX_PCT, share))
 
     def video_pct(self, cq: int, *, file_size: int = 0, duration: float = 0, width: int = 0, height: int = 0,
                   codec: str | None = None, path: str | None = None, target_resolution: str | None = None,
-                  searched: bool = False) -> float:
+                  searched: float | None = None, guessed: bool = False) -> float:
         """The share of the file a video conversion at `cq` (NVENC's scale;
-        `searched`: chosen by a VMAF target) saves, resized to
+        `searched`: the VMAF target that chooses it, `guessed`: and `cq` is
+        only where searches usually land) saves, resized to
         `target_resolution` ("copy"/None: not); with no file (no size or
         path), any file's."""
         groups = file_groups(file_size, duration, width, height, codec, path) if file_size or path else ()
-        pct = round(1 - self.left(cq, groups, searched), 9)  # 0.45, not 0.44999999999999996
+        pct = round(1 - self.left(cq, groups, searched, guessed), 9)  # 0.45, not 0.44999999999999996
         ratio = resize_ratio(width, height, target_resolution, path)
         if ratio:
             pct = min(MAX_PCT, 1 - (1 - pct) * ratio ** self.resize_alpha)
         return pct
+
+
+def _narrowest(table: dict, groups: tuple, default: float) -> float:
+    """`table`'s value for the narrowest of `groups` it has."""
+    value = table.get((), default)
+    for depth in range(1, len(groups) + 1):
+        if groups[:depth] not in table:
+            break
+        value = table[groups[:depth]]
+    return value
 
 
 def _between(known: dict, cq: float, default: float) -> float:
@@ -203,20 +223,22 @@ def _tree(cells: list[tuple[int, float, tuple]]) -> dict:
 
 def fit(samples: list[tuple]) -> SavingsModel:
     """samples: (the share of the file left, CQ, the file's groups[, the
-    share of its pixels a resize kept[, whether a VMAF target chose the
+    share of its pixels a resize kept[, the VMAF target that chose the
     CQ]]). The factors from the ones not resized; the resize's power from the
     resized, against what the factors say they'd have left at their own
     size."""
     cells: dict = defaultdict(lambda: [0, 0.0])  # (CQ, groups, searched) → samples, their sum
-    resized = []
+    resized, aimed = [], defaultdict(list)  # aimed: VMAF target → its samples
     for share, cq, groups, *rest in samples:
-        kept, searched = (*rest, None, False)[:2]
+        kept, searched = (*rest, None, None)[:2]
         if kept:
-            resized.append((share, cq, groups, kept, bool(searched)))
+            resized.append((share, cq, groups, kept, searched))
             continue
         cell = cells[cq, groups, bool(searched)]
         cell[0] += 1
         cell[1] += math.log(max(MIN_LEFT, share) / (1 - cq_to_savings_pct(cq)))
+        if searched:
+            aimed[searched].append((share, cq, groups))
     cqs, files, target = {}, {}, 0.0
     for _ in range(ROUNDS if cells else 0):
         per_cq: dict = defaultdict(lambda: [0, 0.0])
@@ -231,6 +253,12 @@ def fit(samples: list[tuple]) -> SavingsModel:
         target = sum(total for _, total in rest) / (sum(n for n, _ in rest) + K)
     model = SavingsModel({g: math.exp(v) for g, v in files.items()}, len(samples),
                          {cq: math.exp(v) for cq, v in cqs.items()}, searched=math.exp(target))
+    usual = {t: round(statistics.median(cq for _, cq, _ in ss)) for t, ss in aimed.items()}
+    # Each of those conversions against the estimate at its target's usual CQ.
+    off = [(1, math.log(max(MIN_LEFT, share) / model.left(usual[t], groups, t)), groups)
+           for t, ss in aimed.items() for share, _, groups in ss]
+    if off:
+        model = replace(model, usual=usual, guessed={g: math.exp(v) for g, v in _tree(off).items()})
     alphas = []
     for share, cq, groups, kept, searched in resized:
         same = model.left(cq, groups, searched)
@@ -263,7 +291,12 @@ WHERE j.status = 'completed' AND j.job_type IN ('convert', 'combined')
 ORDER BY j.id DESC LIMIT {MAX_SAMPLES}"""
 
 
-def sample(row: dict) -> tuple[float, int, tuple, float | None, bool] | None:
+def _target(stats: str | None) -> float | None:
+    """The target in a job's encoding_stats "vmaf_target" (JSON)."""
+    return float(json.loads(stats).get("target") or DEFAULT_TARGET) if stats else None
+
+
+def sample(row: dict) -> tuple[float, int, tuple, float | None, float | None] | None:
     """A finished job as a sample, or None when it doesn't tell the savings."""
     in_size, out_size = row.get("in_size") or 0, row.get("out_size")
     if in_size <= 0 or out_size is None or out_size < 0:
@@ -288,11 +321,11 @@ def sample(row: dict) -> tuple[float, int, tuple, float | None, bool] | None:
         codec = next((c for rx, c in _NAME_CODECS if rx.search(name)), None)
     kept = resize_ratio(row.get("source_width"), row.get("source_height"), row.get("target_resolution"), original)
     return (min(1.0, out_size / in_size), cq,
-            file_groups(in_size, row.get("duration"), width, height, codec, original), kept, bool(row.get("vmaf_target")))
+            file_groups(in_size, row.get("duration"), width, height, codec, original), kept, _target(row.get("vmaf_target")))
 
 
 _model = SavingsModel()
-_state: dict = {"counter": None, "built": 0.0, "cq": None, "target": None, "searched": False}
+_state: dict = {"counter": None, "built": 0.0, "cq": None, "target": None, "searched": None}
 
 
 def current() -> SavingsModel:
@@ -340,7 +373,7 @@ async def reestimate_scan_rows() -> int:
             new = int(size * model.video_pct(cq, file_size=size, duration=r["duration"] or 0,
                                              width=r["video_width"] or 0, height=r["video_height"] or 0,
                                              codec=r["video_codec"], path=r["file_path"], target_resolution=target,
-                                             searched=searched))
+                                             searched=searched, guessed=True))
             if abs(new - r["old"]) > max(1, r["old"] // 100):
                 out.append((new, r["file_path"]))
         return out

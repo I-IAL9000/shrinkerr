@@ -275,6 +275,11 @@ class Landings:
         self._rows = rows
         self._elsewhere: dict[tuple, float] = {}
 
+    def known(self, file_path: str, target: float, encoder: str) -> bool:
+        """Whether expected_cq is where this folder's last search landed, not
+        a guess from the others'."""
+        return (os.path.dirname(file_path), target, encoder) in self._folder
+
     def expected_cq(self, file_path: str, target: float, encoder: str) -> int:
         """The CQ a search for `target` will probably choose for the file:
         where its folder's last one landed; else the median of the others';

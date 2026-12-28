@@ -433,10 +433,12 @@ def _job_savings(job: dict, row: dict, audio: list[dict], quality: dict, landing
     removed = sum(t.get("size_estimate_bytes") or 0 for t in audio if t.get("stream_index") in remove)
     saved = min(removed, size)
     if job["job_type"] in ("convert", "combined"):
+        guessed = False
         searched = bool(landings and job.get("vmaf_target") and not 0 < (row.get("duration") or 0) < MIN_DURATION)
         if searched:
             encoder = (job.get("encoder") or quality.get("default_encoder") or "nvenc").lower()
             cq = landings.expected_cq(job["file_path"], job["vmaf_target"], encoder)
+            guessed = not landings.known(job["file_path"], job["vmaf_target"], encoder)
         elif (job.get("encoder") or "") == "libx265" and job.get("libx265_crf") is not None:
             cq = job["libx265_crf"] - _CRF_OFFSET
         elif job.get("nvenc_cq") is not None:
@@ -446,7 +448,8 @@ def _job_savings(job: dict, row: dict, audio: list[dict], quality: dict, landing
         saved += int((size - saved) * current().video_pct(
             cq, file_size=size, duration=row.get("duration") or 0, width=row.get("video_width") or 0,
             height=row.get("video_height") or 0, codec=row.get("video_codec"), path=row.get("file_path"),
-            target_resolution=job.get("target_resolution") or target_resolution(), searched=searched))
+            target_resolution=job.get("target_resolution") or target_resolution(),
+            searched=job["vmaf_target"] if searched else None, guessed=guessed))
     return saved
 
 
@@ -2701,7 +2704,9 @@ async def _estimate_jobs_impl(payload: EstimateRequest):
             # The search runs on conversions, discs too, but not on files under
             # two minutes (convert_file, vmaf_target.find_quality); a file whose
             # length isn't known yet is counted.
-            expected_cq = None  # with a target: the quality its search probably chooses
+            # With a target: it, and the quality its search probably chooses.
+            searched = expected_cq = None
+            guessed = False
             if jt in ("convert", "combined") and not 0 < file_dur < MIN_DURATION:
                 rule_target = rule.get("vmaf_target") if rule else None
                 chosen = payload.vmaf_target_override
@@ -2711,7 +2716,9 @@ async def _estimate_jobs_impl(payload: EstimateRequest):
                 if file_target is not None:
                     key = f"{file_target:g}"
                     vmaf_targets[key] = vmaf_targets.get(key, 0) + 1
+                    searched = file_target
                     expected_cq = landings.expected_cq(fp, file_target, file_encoder)
+                    guessed = not landings.known(fp, file_target, file_encoder)
                 elif (chosen is None and target_settings["vmaf_target_enabled"]
                       and rule_target is not None and float(rule_target) == 0):
                     # a rule's Off overriding Settings' target (with Settings' off there's nothing to override)
@@ -2765,7 +2772,7 @@ async def _estimate_jobs_impl(payload: EstimateRequest):
                     file_size=row["file_size"] or 0,
                     duration=row["duration"], width=row["video_width"], height=row["video_height"],
                     codec=row.get("video_codec"), path=fp, target_resolution=file_target,
-                    searched=expected_cq is not None)
+                    searched=searched, guessed=guessed)
                 estimated_savings += int(row["file_size"] * pct)
                 file_cqs.append(file_cq)
 
