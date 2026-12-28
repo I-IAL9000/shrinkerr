@@ -959,6 +959,10 @@ async def queue_files_by_path(raw_paths: list[str], payload: BulkQueueFromScanRe
     source_codecs, global_cq = await scan_settings(database.DB_PATH)
     for raw_fp in raw_paths:
         fp = _resolve(raw_fp)
+        # Kept originals and files in Review: a download processed twice had
+        # its script send them too (Dec 2026).
+        if any(part.startswith((".shrinkerr", ".squeezarr")) for part in fp.split("/")):
+            continue
         if not is_in_any(fp, allowed_dirs):
             errors.append(f"Outside media dirs: {raw_fp}")
             continue

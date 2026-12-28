@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo mode never hands out the API key, backups or download scripts; links in the in-app changelog only open http(s) addresses; scan progress and cancel files live in the data folder instead of fixed names in `/tmp`.
 
 ### Fixed
+- **A download processed twice leaves its kept original alone**: the NZBGet / SABnzbd scripts also sent the files in `.shrinkerr_backup` and `.shrinkerr-review`, and they were converted too.
 - **The original language is the default track after it's moved first**: the old first track kept its default flag, so players went on starting with it.
 - **Remote workers follow Settings for jobs without a rule**: the CPU preset and CRF, NVENC's when a rule picked it, the audio codec and bitrate, the resolution and AV1 (they used built-in defaults), and the original language goes first there too.
 - **Undoing a job whose conversion came out larger** also deletes the larger file held for Keep anyway; it stayed in `.shrinkerr-review` for good.

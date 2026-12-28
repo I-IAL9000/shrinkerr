@@ -306,7 +306,9 @@ def media_has_any_tag(media, target_tags, all_tags):
 # ---------------------------------------------------------------------------
 def find_media_files(directory):
     files = []
-    for root, _, filenames in os.walk(directory):
+    for root, dirs, filenames in os.walk(directory):
+        # Hidden: .shrinkerr_backup holds the kept original
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
         for fn in filenames:
             ext = os.path.splitext(fn)[1].lower()
             if ext in MEDIA_EXTENSIONS and not fn.startswith("."):

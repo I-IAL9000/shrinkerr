@@ -238,3 +238,17 @@ async def test_downloads_dont_wait_for_bazarr_but_imports_do(env):
     await webhook_arr({"eventType": "Download", "movie": {"folderPath": "/x"}, "movieFile": {"path": imported}})
     waits = {j["file_path"]: bool(j["not_before"]) for j in await _jobs(db_path)}
     assert waits == {download: False, imported: True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("folder", [".shrinkerr_backup", ".squeezarr_backup", ".shrinkerr-review", ".shrinkerr-replacing"])
+async def test_shrinkerrs_own_folders_are_left_alone(env, folder):
+    """A download processed twice: the kept original was converted too (Dec 2026)."""
+    from backend.routes.jobs import BulkQueueFromScanRequest, queue_files_by_path
+    db_path, file = env
+    film = file("Film.mkv", probe([track(1, "eng")]))
+    from pathlib import Path
+    (Path(film).parent / folder).mkdir()
+    kept = file(f"{folder}/Film.mkv", probe([track(1, "eng")]))
+    assert await queue_files_by_path([kept, film], BulkQueueFromScanRequest()) == (1, [])
+    assert [j["file_path"] for j in await _jobs(db_path)] == [film]

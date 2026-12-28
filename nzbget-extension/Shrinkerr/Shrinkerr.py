@@ -579,7 +579,9 @@ def media_has_any_tag(media, tag_names, all_tags):
 def find_media_files(directory):
     """Walk directory for video files."""
     files = []
-    for root, _dirs, filenames in os.walk(directory):
+    for root, dirs, filenames in os.walk(directory):
+        # Hidden: .shrinkerr_backup holds the kept original
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
         for fname in filenames:
             if os.path.splitext(fname)[1].lower() in MEDIA_EXTENSIONS:
                 files.append(os.path.join(root, fname))

@@ -29,3 +29,19 @@ async def test_the_script_downloads_with_this_server_baked_in(test_db, monkeypat
 def test_the_images_hold_the_scripts(dockerfile):
     copies = [line.split()[1] for line in (ROOT / dockerfile).read_text().splitlines() if line.startswith("COPY ")]
     assert set(SCRIPTS.values()) <= set(copies), copies
+
+
+@pytest.mark.parametrize("script", ["nzbget-extension/Shrinkerr/Shrinkerr.py", "sabnzbd-script/shrinkerr.py"])
+def test_the_scripts_skip_hidden_folders(tmp_path, script):
+    """.shrinkerr_backup holds the kept original: a download processed twice converted it (Dec 2026)."""
+    import ast
+    import os
+    tree = ast.parse((ROOT / script).read_text())
+    keep = [n for n in tree.body if getattr(n, "name", "") == "find_media_files"
+            or isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "MEDIA_EXTENSIONS"]
+    scope = {"os": os}
+    exec(compile(ast.Module(keep, []), script, "exec"), scope)
+    for name in ("Film.mkv", "Season 1/E1.mkv", ".shrinkerr_backup/Film.mkv", ".shrinkerr-review/Film.mkv"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes(b"x")
+    assert sorted(os.path.relpath(f, tmp_path) for f in scope["find_media_files"](str(tmp_path))) == ["Film.mkv", "Season 1/E1.mkv"]
