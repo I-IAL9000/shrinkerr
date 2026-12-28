@@ -1,11 +1,14 @@
 """Direct play (v0.10.0): what makes Plex, Jellyfin and Emby transcode a
-file on many TVs and streamers, and the fix.
+file on many TVs and streamers, or not play it, and the fix.
 
   video      Hi10P (10-bit H.264): almost no hardware decoder plays it.
              Fixed by converting it (to HEVC).
   subs       an image subtitle (PGS, VobSub) with no text subtitle in its
              language: shown, it's burned into the picture. Fixed by reading
              it into SRT (OCR), next to the original.
+  webvtt     a WebVTT subtitle in the file: Plex on iOS and Apple TV doesn't
+             play it at all (Dec 2026). Fixed by turning it into SRT, which
+             every conversion and clean-up does.
   audio      no kept audio track in the main language that every player
              decodes (AAC, AC3, E-AC3, MP3): DTS or TrueHD only, say. Fixed by
              adding a stereo compatibility track.
@@ -17,7 +20,7 @@ Each problem is an SQL condition over scan_results, for the Scanner's
 """
 from __future__ import annotations
 
-PROBLEMS = ("video", "subs", "audio", "container")
+PROBLEMS = ("video", "webvtt", "subs", "audio", "container")
 # Audio codecs every player direct-plays.
 DIRECT_PLAY_AUDIO = ("aac", "ac3", "eac3", "mp3")
 LEGACY_CONTAINERS = (".avi", ".wmv", ".asf", ".mpg", ".mpeg", ".vob", ".flv", ".divx", ".ogm", ".ts",
@@ -50,6 +53,13 @@ SQL = {
         f"AND NOT EXISTS (SELECT 1 FROM {_each('subtitle_tracks_json', 'u')} WHERE {_kept('u')} "
         f"AND {_field('u', 'codec')} NOT IN {_IMAGE_SUBS} "
         f"AND {_field('u', 'language', 'und')} = {_field('t', 'language', 'und')}))"
+    ),
+    # mkvmerge's tracks have no codec: ffprobe can't name it (webvtt_subs.py).
+    # A sidecar isn't in the file.
+    "webvtt": (
+        f"EXISTS (SELECT 1 FROM {_each('subtitle_tracks_json', 't')} WHERE {_kept('t')} "
+        f"AND COALESCE(json_extract(t.value, '$.external'), 0) = 0 "
+        f"AND ({_field('t', 'codec')} = 'webvtt' OR ({_field('t', 'codec')} = '' AND file_path LIKE '%.mkv')))"
     ),
     # The main (first kept) track's language has no track every player decodes.
     "audio": (

@@ -92,6 +92,8 @@
         "containerConverted_other": "{{num}} files in old containers become MKVs when they're converted",
         "video_one": "{{num}} Hi10P file is converted",
         "video_other": "{{num}} Hi10P files are converted",
+        "webvtt_one": "{{num}} file gets its WebVTT subtitles turned into SRT",
+        "webvtt_other": "{{num}} files get their WebVTT subtitles turned into SRT",
         "subs_one": "{{num}} file gets SRT copies of its image subtitles",
         "subs_other": "{{num}} files get SRT copies of their image subtitles",
         "subsReplace_one": "{{num}} file gets SRT copies of its image subtitles, in place of them",
@@ -102,11 +104,12 @@
     },
     "directPlay": {
       "title": "Fix for direct play",
-      "hint": "What makes Plex, Jellyfin and Emby transcode these files",
+      "hint": "What makes Plex, Jellyfin and Emby transcode these files, or not play them",
       "files_one": "{{num}} file",
       "files_other": "{{num}} files",
       "container": "Remux old containers to MKV",
       "video": "Convert Hi10P video",
+      "webvtt": "Turn WebVTT subtitles into SRT",
       "subs": "SRT copies of image subtitles",
       "audio": "Stereo compatibility track",
       "videoCleanupOnly": "Fixing Hi10P means converting it: not with Cleanup only"

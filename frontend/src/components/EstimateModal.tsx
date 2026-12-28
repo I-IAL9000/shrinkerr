@@ -51,7 +51,7 @@ export interface EncodingOverrides {
 
 // Fix for direct play's fixes (backend/direct_play.py's problems), in the
 // dialog's order.
-const DP_FIXES = ["container", "video", "subs", "audio"] as const;
+const DP_FIXES = ["container", "video", "webvtt", "subs", "audio"] as const;
 
 // label is the x265 preset name (not translated); suffixKey → scannerModals:overrides.*
 const CPU_PRESETS: { value: string; label: string; suffixKey?: string }[] = [
@@ -560,7 +560,7 @@ export default function EstimateModal({ filePaths, hasIgnoredFiles, activeFilter
                   container: cleanupOnly ? box.remux + box.convert : box.remux,
                   containerConverted: cleanupOnly ? 0 : box.convert,
                 };
-                for (const fix of ["container", "containerConverted", "video", "subs", "audio"]) {
+                for (const fix of ["container", "containerConverted", "video", "webvtt", "subs", "audio"]) {
                   const n = counts[fix] || 0;
                   const ticked = dpFixes.includes(fix === "containerConverted" ? "container" : fix);
                   if (n > 0 && ticked && !(fix === "video" && cleanupOnly)) {

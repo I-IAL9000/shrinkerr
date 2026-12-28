@@ -131,9 +131,10 @@ def build_remux_cmd(
     """
     # Subtitle codecs matroska can't accept on -c copy — must be transcoded
     # to srt. mov_text is the mp4/QuickTime text codec; tx3g is its
-    # 3GPP relative. Both are plain text, so srt conversion is lossless
+    # 3GPP relative. (WebVTT can be copied, but Plex on iOS / Apple TV doesn't
+    # play a file that has it — Dec 2026.) They are plain text, so srt conversion is lossless
     # for the text content (timing + dialogue preserved).
-    CONVERTIBLE_TEXT_SUBS = {"mov_text", "tx3g"}
+    CONVERTIBLE_TEXT_SUBS = {"mov_text", "tx3g", "webvtt"}
 
     def unreadable(idx: int) -> bool:
         # A subtitle format ffmpeg can't identify (Dec 2026): matroska can't
@@ -370,7 +371,7 @@ async def remux_audio(
     unreadable = {i for i, codec in (await _probe_subtitle_stream_codecs(input_path)).items() if codec == ""}
     if keep_subtitle_indices is not None:
         unreadable &= set(keep_subtitle_indices)
-    vtt_subs: list[dict] = []
+    vtt_subs: list[dict] | None = []
     if unreadable:
         from backend.image_sub_ocr import ocr_workdir
         from backend.webvtt_subs import extract_webvtt
@@ -379,6 +380,11 @@ async def remux_audio(
         ocr_dir = ocr_dir or await asyncio.to_thread(ocr_workdir, input_path)
         vtt_subs = await extract_webvtt(input_path, unreadable, ocr_dir)
     try:
+        if vtt_subs is None:  # never a "done" that left them out
+            return {"success": False, "output_path": None, "space_saved": 0,
+                    "error": "Couldn't read the file's WebVTT subtitles (mkvtoolnix failed or isn't installed); "
+                             "the file is unchanged",
+                    "error_key": "errors.webvttNotRead"}
         return await _remux_audio(input_path, keep_audio_indices, duration, progress_callback,
                                   keep_subtitle_indices, audio_languages, proc_callback, on_output_placed,
                                   ocr_subs=ocr_subs, vtt_subs=vtt_subs, compat_track=compat_track, originals=originals,

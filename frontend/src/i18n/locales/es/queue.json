@@ -305,6 +305,7 @@
     "sizeSame": "Se queda en unos {{size}}",
     "fix": {
       "container": "Lo remultiplexa a MKV",
+      "webvtt": "Convierte sus subtítulos WebVTT en SRT",
       "subs": "Añade copias SRT de sus subtítulos de imagen",
       "subsReplace": "Sustituye sus subtítulos de imagen por copias SRT",
       "audio": "Añade una pista estéreo de compatibilidad"

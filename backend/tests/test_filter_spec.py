@@ -50,7 +50,7 @@ ROWS = {
                     needs_conversion=1, has_removable_tracks_flag=1, dup_count=2, language_source="api",
                     health_status="healthy", health_checked_at=days_ago(120), video_fps=50.0,
                     audio_tracks_json=tracks(("eng", "dts", 6, "DTS-HD MA 5.1"), ("eng", "ac3", 2, "Director's Commentary")),
-                    subtitle_tracks_json=tracks(("eng", "subrip", None, "English SDH"))),
+                    subtitle_tracks_json=tracks(("eng", "subrip", None, "English SDH"), ("eng", "webvtt"))),
     "heat_web": dict(file_path="/media/Movies/Heat (1995)/Heat.1995.1080p.WEB-DL.mkv",
                      file_size=3 * GB, duration=10000, video_codec="h264", video_width=1920, video_height=1080,
                      needs_conversion=1, dup_count=2, language_source="api", file_mtime=AGO(20),
@@ -227,10 +227,11 @@ EXPECTED = {
     "hi10p": {"ep1"},  # H.264 10-bit
     "interlaced": {"alien"},
     "vfr": {"big"},
-    # Direct play (v0.10.0): Hi10P; an image subtitle with no text one in
+    # Direct play (v0.10.0): Hi10P; a WebVTT subtitle; an image subtitle with no text one in
     # its language; no AAC / AC3 / E-AC3 / MP3 track in the main language
     # (TrueHD, Opus, WMA); an old container (not discs).
     "dp_video": {"ep1"},
+    "dp_webvtt": {"heat_br"},
     "dp_subs": {"dune", "alien"},
     "dp_audio": {"dune", "corrupt", "wmv"},
     "dp_container": {"clip", "wmv"},

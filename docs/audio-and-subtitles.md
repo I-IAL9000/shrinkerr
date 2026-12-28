@@ -165,19 +165,20 @@ download merged subtitles again
 ## Fix for direct play
 
 Some files make Plex, Jellyfin and Emby transcode on many TVs and
-streamers, even when the server could just send them. The Scanner's
+streamers, even when the server could just send them, or don't play at all. The Scanner's
 **Direct play** filters find them:
 
 | Filter | What it finds | The fix |
 |---|---|---|
 | Hi10P | 10-bit H.264, which almost no hardware decoder plays | converted (to HEVC) |
+| WebVTT subtitles | a WebVTT subtitle track in the file; Plex on iOS and Apple TV may not play the file at all | turned into SRT (every conversion and clean-up does this too) |
 | Image subtitles only | a PGS or VobSub subtitle with no text subtitle in its language; shown, it's burned into the picture | read into SRT with OCR, next to the original |
 | No widely supported audio | no AAC, AC3, E-AC3 or MP3 track in the main audio language (DTS or TrueHD only, say) | a stereo compatibility track is added |
 | Old container | AVI, WMV, MPEG, TS and other old containers | remuxed to MKV |
 
 Select files (or folders), click **Add to queue** and tick **Fix for direct
 play**. It shows how many of the selected files have each problem; untick a
-fix to leave it out (all four are ticked to start with). Each file that
+fix to leave it out (all five are ticked to start with). Each file that
 needs a chosen fix gets it in its job: a file that's converted anyway (and
 Hi10P files, always) gets its fixes in the conversion; the others are
 remuxed to MKV without re-encoding the video. The job reads image subtitles

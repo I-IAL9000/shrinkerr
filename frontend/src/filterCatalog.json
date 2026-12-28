@@ -146,6 +146,7 @@
     {"key": "direct_play", "labelKey": "scanner:filterBar.categories.directPlay", "sections": [
       {"key": "direct_play", "labelKey": "scanner:filterBar.sections.directPlay", "hintKey": "scanner:filters.directPlayHint", "options": [
         {"key": "dp_video", "label": "Hi10P"},
+        {"key": "dp_webvtt", "labelKey": "scanner:filters.dpWebvtt"},
         {"key": "dp_subs", "labelKey": "scanner:filters.dpSubs"},
         {"key": "dp_audio", "labelKey": "scanner:filters.dpAudio"},
         {"key": "dp_container", "labelKey": "scanner:filters.dpContainer"}]}

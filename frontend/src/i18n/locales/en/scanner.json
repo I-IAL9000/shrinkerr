@@ -148,7 +148,8 @@
     "notWatched24m": "2 years",
     "notWatchedHint": "Nothing played on Plex, Jellyfin or Emby in that time, and in the library at least that long. Read every few hours; the plays are those of the account Shrinkerr connects with.",
     "leavingSoon": "Leaving soon",
-    "directPlayHint": "What makes Plex, Jellyfin and Emby transcode on many TVs and streamers: Hi10P video, image subtitles with no text subtitle in their language, no AAC / AC3 / E-AC3 / MP3 audio in the main language, and old containers. Select files and use Fix for direct play.",
+    "directPlayHint": "What makes Plex, Jellyfin and Emby transcode on many TVs and streamers, or not play a file at all: Hi10P video, WebVTT subtitles, image subtitles with no text subtitle in their language, no AAC / AC3 / E-AC3 / MP3 audio in the main language, and old containers. Select files and use Fix for direct play.",
+    "dpWebvtt": "WebVTT subtitles",
     "dpSubs": "Image subtitles only",
     "dpAudio": "No widely supported audio",
     "dpContainer": "Old container"

@@ -75,6 +75,35 @@ async def test_which_tracks_count(test_db):
         await db.close()
 
 
+@pytest.mark.asyncio
+async def test_webvtt_subtitles_are_a_problem(test_db):
+    """Plex on iOS and Apple TV doesn't play a file with one (Dec 2026):
+    ffmpeg's WebVTT tracks, and mkvmerge's, which ffprobe names no codec for.
+    Not one the clean-up removes, a sidecar, or an MP4's unknown track."""
+    from backend.database import connect_db
+    from backend.direct_play import problems_for
+    rows = {
+        "/m/ffmpeg.mkv": {"codec": "webvtt"},
+        "/m/mkvmerge.MKV": {"codec": ""},
+        "/m/removed.mkv": {"codec": "webvtt", "keep": False},
+        "/m/sidecar.mkv": {"codec": "webvtt", "external": True},
+        "/m/unknown.mp4": {"codec": ""},
+        "/m/srt.mkv": {"codec": "subrip"},
+    }
+    async with aiosqlite.connect(test_db) as db:
+        for path, track in rows.items():
+            subs = [{"stream_index": 2, "language": "eng", "codec": "subrip", "keep": True},
+                    {"stream_index": 3, "language": "eng", "keep": True, **track}]
+            await db.execute("INSERT INTO scan_results (file_path, file_size, audio_tracks_json, subtitle_tracks_json, "
+                             "scan_timestamp) VALUES (?, 1, '[]', ?, 'x')", (path, json.dumps(subs)))
+        await db.commit()
+    db = await connect_db()
+    try:
+        assert await problems_for(db, list(rows)) == {"/m/ffmpeg.mkv": ["webvtt"], "/m/mkvmerge.MKV": ["webvtt"]}
+    finally:
+        await db.close()
+
+
 def test_a_fix_job_reads_subtitles_and_adds_the_track():
     from backend.rule_actions import settings_overrides
     assert settings_overrides({"direct_play": 1}) == {"image_subs_to_srt": True, "compat_for_direct_play": True}

@@ -278,6 +278,7 @@
     "sizeSame": "Stays about {{size}}",
     "fix": {
       "container": "Remuxes it to MKV",
+      "webvtt": "Turns its WebVTT subtitles into SRT",
       "subs": "Adds SRT copies of its image subtitles",
       "subsReplace": "Replaces its image subtitles with SRT copies",
       "audio": "Adds a stereo compatibility track"

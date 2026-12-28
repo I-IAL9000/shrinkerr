@@ -890,9 +890,10 @@ def _build_ffmpeg_cmd_impl(
     # but some codecs (notably mp4's `mov_text`) need to be transcoded to a
     # matroska-friendly format (srt) or the mux will fail.
     # Text subs that can be copied directly into mkv:
-    COPYABLE_TEXT_SUBS = {"subrip", "srt", "ass", "ssa", "webvtt"}
-    # Text subs that need conversion to srt (mkv can't copy these as-is):
-    CONVERTIBLE_TEXT_SUBS = {"mov_text", "tx3g"}
+    COPYABLE_TEXT_SUBS = {"subrip", "srt", "ass", "ssa"}
+    # Text subs that need conversion to srt (mkv can't copy these as-is, and
+    # Plex on iOS / Apple TV doesn't play a file with WebVTT — Dec 2026):
+    CONVERTIBLE_TEXT_SUBS = {"mov_text", "tx3g", "webvtt"}
     # Image-based subs that copy cleanly to mkv:
     IMAGE_SUBS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "hdmv_text_subtitle", "pgs", "vobsub"}
     SUPPORTED_SUB_CODECS = COPYABLE_TEXT_SUBS | CONVERTIBLE_TEXT_SUBS | IMAGE_SUBS
@@ -4027,7 +4028,7 @@ async def convert_file(
         from backend.webvtt_subs import extract_webvtt
         ocr_dir = ocr_dir or await asyncio.to_thread(ocr_workdir, input_path)
         vtt_subs = await _with_step(progress_callback, "Extracting WebVTT subtitles…",
-                                    extract_webvtt(input_path, _unreadable, ocr_dir))
+                                    extract_webvtt(input_path, _unreadable, ocr_dir)) or []
 
     def _drop_ocr_dir() -> None:
         if ocr_dir:

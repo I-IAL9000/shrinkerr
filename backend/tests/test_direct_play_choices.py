@@ -15,12 +15,14 @@ from backend.rule_actions import settings_overrides
 DTS = json.dumps([{"stream_index": 1, "language": "eng", "codec": "dts", "channels": 6}])
 AAC = json.dumps([{"stream_index": 1, "language": "eng", "codec": "aac", "channels": 2}])
 PGS = json.dumps([{"stream_index": 2, "language": "eng", "codec": "hdmv_pgs_subtitle"}])
+VTT = json.dumps([{"stream_index": 2, "language": "eng", "codec": "webvtt"}])
 # file: (video codec, bit depth, audio, subtitles) — the problems each has
 FILES = {
     "/m/Hi10 (2020)/Hi10.mkv": ("h264", 10, DTS, "[]"),     # video, audio
     "/m/Dts (2020)/Dts.mkv": ("h264", 8, DTS, "[]"),        # audio
     "/m/Old (1990)/Old.avi": ("mpeg4", 8, AAC, "[]"),       # container
     "/m/Subs (2020)/Subs.mkv": ("hevc", 8, AAC, PGS),       # subs
+    "/m/Vtt (2020)/Vtt.mkv": ("hevc", 8, AAC, VTT),         # webvtt
     "/m/Fine (2020)/Fine.mkv": ("hevc", 8, AAC, "[]"),      # none
 }
 
@@ -66,7 +68,7 @@ async def _queue(db_path, **request):
 async def test_every_fix_ticked(library):
     assert await _queue(library, direct_play=True) == {
         "Hi10.mkv": ("convert", "audio,video"), "Dts.mkv": ("audio", "audio"), "Old.avi": ("audio", "container"),
-        "Subs.mkv": ("audio", "subs"), "Fine.mkv": ("audio", None)}
+        "Subs.mkv": ("audio", "subs"), "Vtt.mkv": ("audio", "webvtt"), "Fine.mkv": ("audio", None)}
 
 
 @pytest.mark.asyncio
@@ -75,7 +77,7 @@ async def test_only_the_fixes_ticked(library):
     the fixes, and the Hi10P file isn't converted."""
     assert await _queue(library, direct_play=True, direct_play_fixes=["subs", "audio"]) == {
         "Hi10.mkv": ("audio", "audio"), "Dts.mkv": ("audio", "audio"), "Old.avi": ("audio", None),
-        "Subs.mkv": ("audio", "subs"), "Fine.mkv": ("audio", None)}
+        "Subs.mkv": ("audio", "subs"), "Vtt.mkv": ("audio", None), "Fine.mkv": ("audio", None)}
 
 
 @pytest.mark.asyncio
@@ -98,11 +100,11 @@ async def test_unticked_it_overrides_the_setting_for_conversions(library):
 
 
 def test_what_each_job_fixes():
-    assert job_fixes({"direct_play": 1}) == {"video", "subs", "audio", "container"}  # before they could be chosen
+    assert job_fixes({"direct_play": 1}) == {"video", "webvtt", "subs", "audio", "container"}  # before they could be chosen
     assert job_fixes({"direct_play": "audio,container"}) == {"audio", "container"}
     assert job_fixes({"direct_play": None}) == job_fixes({}) == set()
     # A remux makes the fixes but Hi10P's: that's the conversion's.
-    assert remux_fixes({"direct_play": "container"}) and remux_fixes({"direct_play": 1})
+    assert remux_fixes({"direct_play": "container"}) and remux_fixes({"direct_play": "webvtt"}) and remux_fixes({"direct_play": 1})
     assert not remux_fixes({"direct_play": "video"}) and not remux_fixes({"direct_play": None})
     # SRT copies and the compatibility track only when chosen
     assert settings_overrides({"direct_play": "audio"}) == {"compat_for_direct_play": True}
@@ -115,11 +117,11 @@ async def test_the_estimate_counts_each_fix(library):
     from backend.routes.jobs import EstimateRequest, estimate_jobs
     off = await estimate_jobs(EstimateRequest(file_paths=list(FILES)))
     # Counted ticked or not: the dialog shows them beside each fix.
-    assert off["direct_play"] == {"video": 1, "subs": 1, "audio": 2, "container": 1}
-    assert off["direct_play_files"] == 4
+    assert off["direct_play"] == {"video": 1, "webvtt": 1, "subs": 1, "audio": 2, "container": 1}
+    assert off["direct_play_files"] == 5
     assert off["by_type"]["convert"] == 0
     on = await estimate_jobs(EstimateRequest(file_paths=list(FILES), direct_play=True))
-    assert (on["by_type"]["convert"], on["total_files"]) == (1, 5)  # Hi10P converted
+    assert (on["by_type"]["convert"], on["total_files"]) == (1, 6)  # Hi10P converted
     unticked = await estimate_jobs(EstimateRequest(file_paths=list(FILES), direct_play=True,
                                                    direct_play_fixes=["container"]))
     assert unticked["by_type"]["convert"] == 0

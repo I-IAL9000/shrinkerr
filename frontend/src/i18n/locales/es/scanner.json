@@ -154,7 +154,8 @@
     "notWatched24m": "2 años",
     "notWatchedHint": "Nada reproducido en Plex, Jellyfin o Emby en ese tiempo, y en la biblioteca al menos ese tiempo. Se lee cada pocas horas; las reproducciones son las de la cuenta con la que se conecta Shrinkerr.",
     "leavingSoon": "Se eliminará pronto",
-    "directPlayHint": "Lo que hace que Plex, Jellyfin y Emby transcodifiquen en muchos televisores y reproductores: vídeo Hi10P, subtítulos de imagen sin subtítulo de texto en su idioma, ningún audio AAC / AC3 / E-AC3 / MP3 en el idioma principal y contenedores antiguos. Selecciona archivos y usa Arreglar para reproducción directa.",
+    "directPlayHint": "Lo que hace que Plex, Jellyfin y Emby transcodifiquen en muchos televisores y reproductores, o que no reproduzcan el archivo: vídeo Hi10P, subtítulos WebVTT, subtítulos de imagen sin subtítulo de texto en su idioma, ningún audio AAC / AC3 / E-AC3 / MP3 en el idioma principal y contenedores antiguos. Selecciona archivos y usa Arreglar para reproducción directa.",
+    "dpWebvtt": "Subtítulos WebVTT",
     "dpSubs": "Solo subtítulos de imagen",
     "dpAudio": "Sin audio de amplia compatibilidad",
     "dpContainer": "Contenedor antiguo"

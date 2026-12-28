@@ -27,12 +27,12 @@ async def _run(*cmd: str, timeout: float) -> tuple[int, bytes]:
     return proc.returncode, out
 
 
-async def extract_webvtt(input_path: str, stream_indices: set[int], workdir: str) -> list[dict]:
+async def extract_webvtt(input_path: str, stream_indices: set[int], workdir: str) -> list[dict] | None:
     """Those of `stream_indices` (subtitles ffprobe names no codec for) that
     are WebVTT tracks, each extracted to a .vtt in `workdir`: external
     subtitles to merge (path, codec, language, title, forced, stream_index).
     mkvmerge's track IDs are ffmpeg's stream indices in an MKV. [] when
-    there are none, or mkvtoolnix fails."""
+    there are none, None when mkvtoolnix is missing or fails."""
     if not stream_indices or os.path.splitext(input_path)[1].lower() not in MATROSKA:
         return []
     try:
@@ -58,8 +58,8 @@ async def extract_webvtt(input_path: str, stream_indices: set[int], workdir: str
         if rc not in (0, 1):
             raise ValueError(f"mkvextract exited {rc}: {out[-300:]!r}")
     except (OSError, ValueError, KeyError, asyncio.TimeoutError) as exc:
-        print(f"[SUBS] WebVTT subtitles of {input_path} not extracted ({exc!r}); they're left out", flush=True)
-        return []
+        print(f"[SUBS] WebVTT subtitles of {input_path} not extracted ({exc!r})", flush=True)
+        return None
     subs = [s for s in subs if os.path.isfile(s["path"]) and os.path.getsize(s["path"]) > 0]
     print(f"[SUBS] {len(subs)} WebVTT subtitle(s) extracted from {input_path}, merged as SRT", flush=True)
     return subs
