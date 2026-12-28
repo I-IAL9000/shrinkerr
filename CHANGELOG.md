@@ -96,6 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`GET /api/webhooks/status`** always answered with an error 500.
 - **Downloads from the NZBGet / SABnzbd scripts skip "Wait after an import"**: they aren't imported yet, so the wait only held the download client up.
 - **Select all in the Scanner keeps to the search**: with a title searched for, it selected everything in the filter, so Ignore, Trash or Add to Queue reached titles that weren't shown.
+- **A rescan no longer marks converted files as files to convert** when HEVC is ticked under Convert from; Add to Queue and policies could encode Shrinkerr's own output a second time.
 - **Restoring a backup on a busy server restores all of it**: with the database in use, the old one's log could be replayed onto the restored one, keeping the old data or damaging the file.
 - **Activity no longer lists "[backfill] sentinel"**, an internal note, as an event, and events made from older jobs lose their "[backfill]" prefix.
 - **The demo's folders look like real ones**: its Doctor said they weren't found, and the Dashboard showed 0 B free.
