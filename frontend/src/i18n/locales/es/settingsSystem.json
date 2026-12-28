@@ -25,7 +25,7 @@
       "skipHardlinkedHelp": "Un archivo con otro enlace duro —un cliente torrent que aún lo siembra— conserva su espacio cuando Shrinkerr escribe uno nuevo, así que convertirlo o limpiarlo no libera nada y ocupa más. «Incluir archivos ignorados y anular reglas» en Añadir a la cola los añade igualmente.",
       "importDelay": "Esperar tras una importación",
       "minutes": "minutos",
-      "importDelayHelp": "Los archivos recién importados —encolados automáticamente, desde los scripts del cliente de descargas o desde el webhook de Sonarr / Radarr— esperan este tiempo antes de convertirse, para que Bazarr añada antes sus subtítulos (y se integren). 0: de inmediato.",
+      "importDelayHelp": "Los archivos recién importados —encolados automáticamente o desde el webhook de Sonarr / Radarr— esperan este tiempo antes de convertirse, para que Bazarr añada antes sus subtítulos (y se integren). Las descargas de los scripts de NZBGet / SABnzbd no esperan: aún no se han importado. 0: de inmediato.",
       "summary": "Los archivos fuera de estas tasas de bits no se convierten (0: sin límite).",
       "skipHardlinkedSummary": "Convertir un archivo que un cliente torrent aún siembra no libera nada.",
       "importDelaySummary": "Las importaciones nuevas esperan este tiempo, para que Bazarr añada antes sus subtítulos."

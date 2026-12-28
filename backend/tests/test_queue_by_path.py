@@ -219,3 +219,22 @@ async def test_rules_match_a_download_by_the_show_its_script_found(env, conditio
     await add_jobs_by_path(AddByPathRequest(file_paths=[other], nzbget_category="TV"))  # an older script
     cq = {j["file_path"]: j["nvenc_cq"] for j in await _jobs(db_path)}
     assert cq[found] == 36 and cq[other] != 36
+
+
+@pytest.mark.asyncio
+async def test_downloads_dont_wait_for_bazarr_but_imports_do(env):
+    """The scripts run before Sonarr / Radarr import the file, and Bazarr only
+    looks at it after: "Wait after an import" just held the download client
+    up for that long (Dec 2026)."""
+    from backend.routes.jobs import AddByPathRequest, add_jobs_by_path
+    from backend.routes.webhooks import webhook_arr
+    db_path, file = env
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('import_delay_minutes', '30')")
+        await db.commit()
+    download = file("Film.2020.mkv", probe([track(1, "eng")]))
+    imported = file("Film (2021).mkv", probe([track(1, "eng")]))
+    await add_jobs_by_path(AddByPathRequest(file_paths=[download]))
+    await webhook_arr({"eventType": "Download", "movie": {"folderPath": "/x"}, "movieFile": {"path": imported}})
+    waits = {j["file_path"]: bool(j["not_before"]) for j in await _jobs(db_path)}
+    assert waits == {download: False, imported: True}

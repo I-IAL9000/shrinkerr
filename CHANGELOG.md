@@ -94,6 +94,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Undoing a job whose conversion came out larger** also deletes the larger file held for Keep anyway; it stayed in `.shrinkerr-review` for good.
 - **"Queue Complete" waits for the last job**: with several jobs at once it was sent while others were still running, and again after each.
 - **`GET /api/webhooks/status`** always answered with an error 500.
+- **Downloads from the NZBGet / SABnzbd scripts skip "Wait after an import"**: they aren't imported yet, so the wait only held the download client up.
+- **Restoring a backup on a busy server restores all of it**: with the database in use, the old one's log could be replayed onto the restored one, keeping the old data or damaging the file.
+- **Activity no longer lists "[backfill] sentinel"**, an internal note, as an event, and events made from older jobs lose their "[backfill]" prefix.
+- **The demo's folders look like real ones**: its Doctor said they weren't found, and the Dashboard showed 0 B free.
 - **Rules keep working when Plex, Jellyfin or Emby is down during a sync**: the sync, every 3 hours, deleted the saved labels, collections, genres, tags and watched statuses and stored nothing, so a rule on one ("ignore" included) stopped matching until the next sync that worked. What can't be read stays as it was, and Sync from Plex says when Plex can't be reached.
 - **A label on a movie file that shares its folder with other movies is only that movie's**: loose in the library's folder, or in one such as Movies/Action, its label, collection, genre, tag, watched status, last play and Maintainerr collection counted for every movie there.
 - **Rules work with Plex, Jellyfin and Emby on Windows**: with a path mapping to a Windows folder (`/media/Movies=D:\Films`), a Plex rule (label, collection, genre, library or watched status) matched nothing, and a Jellyfin or Emby one on a movie's tag, genre or watched status could match the whole library. Plex on Windows is also asked to scan a converted file's folder when the mapping is for a folder above its libraries (`/media=D:\Media`).

@@ -637,14 +637,17 @@ async def job_plan(job_id: int):
 
 
 async def _jobs_from_scan(file_paths: list[str], payload: BulkQueueFromScanRequest,
-                          new_files: bool = False, rule_context: Optional[dict] = None) -> tuple[list[dict], int]:
+                          new_files: bool = False, rule_context: Optional[dict] = None,
+                          imported: bool = True) -> tuple[list[dict], int]:
     """The jobs Add to Queue creates for scanned files, and how many a rule
     skipped or kept from converting: rules, the conversion filters, the track
     work, the job type and quality. Also the watcher's auto-queue (v0.10.0;
     it decided on its own, without subtitle removals or the reorder), with
     `new_files`: a file with nothing to do is left out there, where an
     explicit Add to Queue still queues it (a remux). `rule_context`: e.g. the
-    download's NZBGet category, for rules that match on it."""
+    download's NZBGet category, for rules that match on it. `imported` False:
+    a download Sonarr / Radarr haven't imported yet, so there's nothing for
+    Bazarr to add first."""
     from backend.rule_resolver import resolve_rules_for_batch
 
     # Resolve encoding rules for all files in batch. Converting ignored files
@@ -675,7 +678,7 @@ async def _jobs_from_scan(file_paths: list[str], payload: BulkQueueFromScanReque
         skip_hardlinked = (filter_settings.get("skip_hardlinked") or "true").lower() == "true"  # the default: on
         # Imports wait for Bazarr's subtitles (v0.10.0): new files only.
         try:
-            delay = int(filter_settings.get("import_delay_minutes") or 0) if new_files else 0
+            delay = int(filter_settings.get("import_delay_minutes") or 0) if new_files and imported else 0
         except ValueError:
             delay = 0
         not_before = (datetime.now(timezone.utc) + timedelta(minutes=delay)).isoformat() if delay > 0 else None
@@ -930,7 +933,7 @@ async def queue_new_files(file_paths: list[str], priority: int, queue: JobQueue)
 
 async def queue_files_by_path(raw_paths: list[str], payload: BulkQueueFromScanRequest, *,
                               insert_next: bool = False, rule_context: Optional[dict] = None,
-                              source: str = "API") -> tuple[int, list[str]]:
+                              source: str = "API", imported: bool = True) -> tuple[int, list[str]]:
     """Add-by-path (the NZBGet / SABnzbd scripts) and the queue webhook
     (v0.10.0): each file is stored in the Scanner as the watcher would store
     it, then queued as Add to Queue would queue it — less files with nothing
@@ -972,7 +975,7 @@ async def queue_files_by_path(raw_paths: list[str], payload: BulkQueueFromScanRe
 
     await _write_batch(database.DB_PATH, scanned, datetime.now(timezone.utc).isoformat(), mark_new=True)
     paths = sorted(s.file_path for s in scanned)
-    jobs, _ = await _jobs_from_scan(paths, payload, new_files=True, rule_context=rule_context)
+    jobs, _ = await _jobs_from_scan(paths, payload, new_files=True, rule_context=rule_context, imported=imported)
     for job in jobs:
         job["insert_next"] = insert_next
     added = sum(1 for jid in await _queue.add_jobs_bulk(jobs) if jid)
@@ -1615,6 +1618,8 @@ async def add_jobs_by_path(payload: AddByPathRequest):
         BulkQueueFromScanRequest(priority=payload.priority, force_reencode=payload.force_reencode),
         insert_next=payload.insert_next,
         rule_context=context or None,
+        # Before the import: the wait only held the download client up (Dec 2026).
+        imported=False,
     )
     return {"added": added, "errors": errors}
 

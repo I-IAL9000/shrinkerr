@@ -149,6 +149,9 @@ async def log_event(
         print(f"[FILE_EVENTS] Failed to log {event_type} for {file_path}: {exc}", flush=True)
 
 
+BACKFILL_MARKER = "[backfill] sentinel"  # a row that says it ran, not an event
+
+
 async def backfill_from_jobs(max_jobs: int = 5000) -> int:
     """One-time backfill: walk completed/failed jobs and synthesize events.
 
@@ -166,7 +169,7 @@ async def backfill_from_jobs(max_jobs: int = 5000) -> int:
         # Skip if we've already backfilled (sentinel row check)
         async with db.execute(
             "SELECT 1 FROM file_events WHERE event_type = 'scanned' "
-            "AND summary = '[backfill] sentinel' LIMIT 1"
+            "AND summary = ? LIMIT 1", (BACKFILL_MARKER,)
         ) as cur:
             if await cur.fetchone():
                 return 0
@@ -187,8 +190,8 @@ async def backfill_from_jobs(max_jobs: int = 5000) -> int:
         from datetime import datetime, timezone
         await db.execute(
             "INSERT INTO file_events (file_path, event_type, occurred_at, summary, details_json) "
-            "VALUES ('', 'scanned', ?, '[backfill] sentinel', NULL)",
-            (datetime.now(timezone.utc).isoformat(),),
+            "VALUES ('', 'scanned', ?, ?, NULL)",
+            (datetime.now(timezone.utc).isoformat(), BACKFILL_MARKER),
         )
         await db.commit()
 

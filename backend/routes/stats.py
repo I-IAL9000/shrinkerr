@@ -464,14 +464,15 @@ _disk_task: "asyncio.Task | None" = None
 def _disk_usage_by_volume(paths: list[str]) -> list[dict]:
     """Free / used space per volume (one entry per device). Blocking: run in
     a thread."""
-    seen_devices: dict[int, dict] = {}  # device_id -> info
+    from backend import demo
+    seen_devices: dict = {}  # device_id -> info
     for path in paths:
         try:
-            st = os.stat(path)
-            dev = st.st_dev
+            made_up = demo.disk_usage(path)
+            dev = "demo" if made_up else os.stat(path).st_dev
             if dev in seen_devices:
                 continue  # Same mount point, skip
-            usage = shutil.disk_usage(path)
+            usage = made_up or shutil.disk_usage(path)
             # Volume name picks the physical mount/disk segment so the
             # breakdown tells the user *which disk is low on space*.
             # Rules (v0.3.109+):

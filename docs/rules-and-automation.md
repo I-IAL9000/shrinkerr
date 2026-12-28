@@ -459,12 +459,12 @@ replacement starts with no health result.
 
 **Bazarr** adds subtitles a few minutes after Sonarr / Radarr import a
 file. **Settings → Automation → Wait after an import** holds newly
-imported files — auto-queued, from the download-client scripts or the
-Sonarr / Radarr webhook — for that many minutes before converting, so
-those subtitles arrive first and are merged in (with **Merge external
+imported files — auto-queued or from the Sonarr / Radarr webhook — for
+that many minutes before converting, so those subtitles arrive first and are merged in (with **Merge external
 subtitles** on — see [Audio and subtitles](audio-and-subtitles.md)). The
 Queue shows "waits until …"; remote workers wait too. Files you add
-yourself aren't held.
+yourself aren't held, nor are downloads from the NZBGet / SABnzbd scripts:
+Sonarr / Radarr only import those afterwards.
 
 Give Shrinkerr **Bazarr's URL and API key** (Settings → Integrations →
 Bazarr) and, after each file it rewrites — sidecars merged in, image

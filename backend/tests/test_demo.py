@@ -71,3 +71,17 @@ async def test_the_demo_app(demo_app):
     r = await demo_app.post("/api/views", json={"name": "x", "filter": "x264"})
     assert r.status_code == 403 and r.json()["code"] == "demo.readOnly"
     assert (await demo_app.post("/api/auth/setup", json={"method": "external"})).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_its_made_up_folders_look_like_real_ones(test_db, monkeypatch):
+    """The Doctor said they weren't found and the Dashboard 0 B free (Dec 2026)."""
+    from backend import doctor
+    from backend.routes.stats import _disk_usage_by_volume
+    await demo.seed(test_db)
+    monkeypatch.setattr(demo, "ENABLED", True)
+    async with aiosqlite.connect(test_db) as db:
+        checks = await doctor.check_media_folders(db, {})
+    assert [(c["status"], c["target"]) for c in checks] == [("ok", "/demo/Movies"), ("ok", "/demo/TV")]
+    [disk] = _disk_usage_by_volume(["/demo/Movies", "/demo/TV"])
+    assert disk["label"] == "demo" and 0 < disk["free"] < disk["total"]

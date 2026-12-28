@@ -43,6 +43,14 @@ def blocked(method: str, path: str) -> bool:
             and path.rstrip("/") not in READ_ONLY_POSTS)
 
 
+def disk_usage(path: str):
+    """Made-up free space for the made-up folders; None for any other."""
+    from types import SimpleNamespace
+    if ENABLED and path.startswith("/demo/"):
+        return SimpleNamespace(total=8 * _TB, used=5 * _TB, free=3 * _TB)
+    return None
+
+
 _ADJ = ("Silent", "Crimson", "Hidden", "Last", "Broken", "Golden", "Distant", "Frozen", "Burning", "Hollow",
         "Midnight", "Northern", "Paper", "Quiet", "Restless", "Scarlet", "Shattered", "Velvet", "Wandering", "Iron")
 _NOUN = ("Harbor", "Orchard", "Signal", "Lantern", "Meridian", "Tide", "Garden", "Circuit", "Kingdom", "Archive",
@@ -51,6 +59,7 @@ _SHOW = ("Night Shift", "The Lighthouse Keepers", "Parallel Lines", "Deep Field"
          "The Long Weekend", "Copper Hill", "Static", "Northbound", "The Glass House")
 _SOURCES = (("BluRay", 0.35), ("WEB-DL", 0.35), ("REMUX", 0.15), ("WEBRip", 0.1), ("DVDRip", 0.05))
 _GB = 1024 ** 3
+_TB = 1024 ** 4
 
 
 def _pick(rng: random.Random, weighted):

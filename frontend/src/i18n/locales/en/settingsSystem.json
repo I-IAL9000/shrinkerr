@@ -25,7 +25,7 @@
       "skipHardlinkedHelp": "A file with another hardlink — a torrent client still seeding it — keeps its space when Shrinkerr writes a new one, so converting or cleaning it frees nothing and uses more. Add to Queue's “Include ignored files and override rules” still queues them.",
       "importDelay": "Wait after an import",
       "minutes": "minutes",
-      "importDelayHelp": "Newly imported files — auto-queued, from the download-client scripts or the Sonarr / Radarr webhook — wait this long before converting, so Bazarr can add their subtitles first (and they're merged in). 0: right away.",
+      "importDelayHelp": "Newly imported files — auto-queued or from the Sonarr / Radarr webhook — wait this long before converting, so Bazarr can add their subtitles first (and they're merged in). Downloads from the NZBGet / SABnzbd scripts don't wait: they aren't imported yet. 0: right away.",
       "summary": "Files outside these bitrates aren't converted (0: no limit).",
       "skipHardlinkedSummary": "Converting a file a torrent client still seeds frees nothing.",
       "importDelaySummary": "New imports wait this long, so Bazarr can add their subtitles first."

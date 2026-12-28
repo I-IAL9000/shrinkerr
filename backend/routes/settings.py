@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 import re
-import shutil
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -2524,6 +2523,24 @@ async def delete_backup(name: str):
     return {"status": "deleted"}
 
 
+async def _copy_database(source: str, target: str) -> None:
+    """Copy a database over another with SQLite's backup API, in one
+    transaction. Moving the file while the app had it open left the old
+    database's write-ahead log beside the new one, and SQLite replayed it
+    onto the restored data; a plain copy misses what's only in the log
+    (v0.10.0)."""
+    src = await aiosqlite.connect(source)
+    try:
+        dst = await aiosqlite.connect(target)
+        try:
+            await dst.execute("PRAGMA busy_timeout=30000")
+            await src.backup(dst)
+        finally:
+            await dst.close()
+    finally:
+        await src.close()
+
+
 @router.post("/backup/restore")
 async def restore_backup(request: Request, file: UploadFile = File(...)):
     """Restore from a backup zip. Replaces the current database."""
@@ -2579,10 +2596,10 @@ async def restore_backup(request: Request, file: UploadFile = File(...)):
         # Create a safety backup of the current DB before replacing
         safety_name = f"shrinkerr_pre_restore_{datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
         safety_path = BACKUP_DIR / safety_name
-        shutil.copy2(DB_PATH, str(safety_path))
+        await _copy_database(DB_PATH, str(safety_path))
 
         # Replace the database
-        shutil.move(str(tmp_db), DB_PATH)
+        await _copy_database(str(tmp_db), DB_PATH)
 
         # The filter index describes the old database: forgotten, it's built
         # again from this one (from a backup older than it: after the restart).

@@ -11,6 +11,7 @@ from typing import Optional
 from fastapi import APIRouter, Query
 
 from backend.database import connect_db
+from backend.file_events import BACKFILL_MARKER
 
 
 router = APIRouter(prefix="/api")
@@ -34,7 +35,7 @@ def _row_to_event(row) -> dict:
         "file_path": row["file_path"],
         "event_type": row["event_type"],
         "occurred_at": row["occurred_at"],
-        "summary": row["summary"],
+        "summary": row["summary"].removeprefix("[backfill] "),
         # i18n key + params for the UI; NULL on rows written before message
         # codes existed — the UI then falls back to the English `summary`.
         "summary_key": row["summary_key"],
@@ -99,8 +100,8 @@ async def activity_feed(
     offset: int = Query(0, ge=0),
 ):
     """Global activity feed with filters."""
-    where = []
-    args: list = []
+    where = ["summary != ?"]
+    args: list = [BACKFILL_MARKER]
     if event_type and event_type != "all":
         # Support comma-separated list (e.g. event_type=completed,failed)
         types = [t.strip() for t in event_type.split(",") if t.strip()]
@@ -119,7 +120,7 @@ async def activity_feed(
         where.append("occurred_at <= ?")
         args.append(until)
 
-    where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+    where_sql = "WHERE " + " AND ".join(where)
 
     db = await connect_db()
     try:

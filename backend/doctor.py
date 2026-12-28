@@ -39,6 +39,9 @@ async def _settings(db) -> dict[str, str]:
 def _folder_state(path: str) -> tuple[str, dict]:
     """Blocking. Writability from the permissions and the mount — not by
     writing a file: deleting it on a NAS share can land in its recycle bin."""
+    from backend import demo
+    if (made_up := demo.disk_usage(path)):
+        return "ok", {"free": made_up.free, "total": made_up.total}
     if not os.path.isdir(path):
         return "missing", {}
     try:
