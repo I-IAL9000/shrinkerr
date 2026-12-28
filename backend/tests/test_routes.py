@@ -17,6 +17,8 @@ async def client(test_db, monkeypatch):
     # The auth middleware reads main's own DB_PATH (bound when backend.main
     # was first imported, possibly by another test) and caches it for 60s.
     monkeypatch.setattr(main_module, "DB_PATH", test_db)
+    import backend.routes.settings as settings_module  # the same, bound by another test
+    monkeypatch.setattr(settings_module, "DB_PATH", test_db)
     monkeypatch.setitem(main_module._auth_cache, "checked_at", 0)
 
     # Re-init job routes with test-db-backed instances
