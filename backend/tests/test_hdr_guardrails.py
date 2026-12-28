@@ -130,7 +130,8 @@ async def test_an_output_that_lost_its_hdr_is_rejected(test_db, tmp_path, monkey
 @pytest.mark.skipif(not _has_libx265(), reason="needs ffmpeg with libx265")
 @pytest.mark.parametrize("bit_depth", ["auto", "8bit"])
 @pytest.mark.parametrize("encoder", ["nvenc", "videotoolbox"])
-async def test_an_8bit_hdr10_source_is_encoded_in_10_bit(test_db, tmp_path, monkeypatch, bit_depth, encoder):
+@pytest.mark.parametrize("hdr, transfer", [("hdr10", "smpte2084"), ("hlg", "arib-std-b67")])
+async def test_an_8bit_hdr_source_is_encoded_in_10_bit(test_db, tmp_path, monkeypatch, bit_depth, encoder, hdr, transfer):
     """Dec 2026: an 8-bit x264 HDR10 rip with Bit depth on "Match source" came
     out 8-bit, and was refused as having lost its HDR — after the whole encode
     (You Gotta Believe). HDR is encoded in 10-bit whatever the setting."""
@@ -138,7 +139,7 @@ async def test_an_8bit_hdr10_source_is_encoded_in_10_bit(test_db, tmp_path, monk
     src = tmp_path / "Movie (2024) 1080p Bluray x264.mkv"
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=2",
-         "-vf", "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc", "-pix_fmt", "yuv420p",
+         "-vf", f"setparams=color_primaries=bt2020:color_trc={transfer}:colorspace=bt2020nc", "-pix_fmt", "yuv420p",
          "-c:v", "libx264", "-preset", "ultrafast", str(src)], check=True)
     async with aiosqlite.connect(test_db) as db:
         await db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('nvenc_bit_depth', ?)", (bit_depth,))
@@ -157,4 +158,4 @@ async def test_an_8bit_hdr10_source_is_encoded_in_10_bit(test_db, tmp_path, monk
     result = await converter.convert_file(str(src), encoder, 2.0)
     assert result["success"], result.get("error")
     probe = await probe_file(result["output_path"])
-    assert (probe["hdr_format"], probe["video_pix_fmt"]) == ("hdr10", "yuv420p10le")
+    assert (probe["hdr_format"], probe["video_pix_fmt"]) == (hdr, "yuv420p10le")

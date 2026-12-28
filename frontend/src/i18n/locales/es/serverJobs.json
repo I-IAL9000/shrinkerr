@@ -30,7 +30,7 @@
     "healthCheckFailed": "La comprobación de estado falló: {{error}}",
     "healthCorrupt": "Corrupto: {{errors}}",
     "healthCorruptUnknown": "Corrupto: error desconocido",
-    "sourceGoneLikelyConverted": "El archivo de origen ya no existe — lo más probable es que ya se haya convertido (el original se reemplaza por la salida HEVC). Vuelve a escanear la biblioteca para actualizar esta entrada.",
+    "sourceGoneLikelyConverted": "El archivo de origen ya no existe — se movió, se eliminó o ya se convirtió. Si lo moviste a otra de tus carpetas multimedia, el trabajo vuelve a la cola cuando el vigilante lo encuentre allí.",
     "probeFailed": "No se pudo analizar el archivo",
     "audioCleanupOnDisc": "La limpieza de audio/subtítulos no puede ejecutarse en una imagen de disco (ISO/VIDEO_TS/BDMV) — un disco debe convertirse por completo, no copiarse por flujo. Vuelve a escanear y pon en cola una conversión de este título para aplicar la limpieza.",
     "cancelledByUser": "Cancelado por el usuario",

@@ -2898,9 +2898,9 @@ class QueueWorker:
                 await self.queue.update_status(
                     job_id, "failed",
                     error_log=(
-                        "Source file no longer exists — it was most likely already "
-                        "converted (the original is replaced by the HEVC output). "
-                        "Rescan the library to refresh this entry."
+                        "Source file no longer exists — it was moved, deleted or already "
+                        "converted. If you moved it to another of your media folders, the job "
+                        "is queued again once the watcher finds it there."
                     ),
                     error_key="errors.sourceGoneLikelyConverted",
                 )

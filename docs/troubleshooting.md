@@ -214,7 +214,11 @@ for r in c.execute(\"SELECT key, value FROM settings WHERE key LIKE 'vmaf%'\"):
 ## Jobs fail with "file not found"
 
 On the primary server: the file moved or was deleted between scan and
-encode. Re-scan the directory and re-queue.
+encode. A file moved to another of your media folders (Settings → Media
+Directories, **Scan** on) is found by the watcher within a few minutes, and the
+job is queued again. When you move a whole media folder, add the new folder
+first and remove the old one only once its files show up in the new place:
+removing it takes its files, and your changes to them, out of the Scanner.
 
 On a remote worker: path mapping missing (see above) OR the worker's
 mount of the library went away. `docker exec shrinkerr-worker ls /media`

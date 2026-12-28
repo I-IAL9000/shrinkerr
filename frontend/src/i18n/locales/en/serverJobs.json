@@ -30,7 +30,7 @@
     "healthCheckFailed": "Health check failed: {{error}}",
     "healthCorrupt": "Corrupt: {{errors}}",
     "healthCorruptUnknown": "Corrupt: unknown error",
-    "sourceGoneLikelyConverted": "Source file no longer exists — it was most likely already converted (the original is replaced by the HEVC output). Rescan the library to refresh this entry.",
+    "sourceGoneLikelyConverted": "Source file no longer exists — it was moved, deleted or already converted. If you moved it to another of your media folders, the job is queued again once the watcher finds it there.",
     "probeFailed": "Failed to probe file",
     "audioCleanupOnDisc": "Audio/sub cleanup can't run on a disc image (ISO/VIDEO_TS/BDMV) — a disc must be fully converted, not stream-copied. Rescan and queue a conversion for this title to apply the cleanup.",
     "cancelledByUser": "Cancelled by user",

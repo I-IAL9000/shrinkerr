@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo mode never hands out the API key, backups or download scripts; links in the in-app changelog only open http(s) addresses; scan progress and cancel files live in the data folder instead of fixed names in `/tmp`.
 
 ### Fixed
+- **A media folder moved to another share is followed**: once the new folder is added in Settings, the watcher moves its files there with your changes and their jobs, and queues again the jobs that failed because the file was gone. It kept the old folder's files listed and never looked in the new one.
 - **Discs get their direct-play fixes**: a converted Blu-ray or DVD (folder or ISO) now gets its image subtitles as SRT and its stereo track; Add to Queue offered both and the conversion left them out.
 - **Estimates with a VMAF target use the quality the search is likely to choose**, from where your earlier searches landed, not the job's CQ, which could promise 95% for a remux.
 - **Add to Queue converts files whose conversion was discarded**: one that came out larger, missed the minimum VMAF or couldn't keep its HDR marked the file converted, so adding it again never converted it. Files marked that way are put right once, at start-up.

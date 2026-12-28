@@ -226,7 +226,16 @@ class FileWatcher:
             for old, new in moves.items():
                 await db.execute("UPDATE OR IGNORE scan_results SET file_path = ? WHERE file_path = ?", (new, old))
                 await db.execute("UPDATE OR IGNORE ignored_files SET file_path = ? WHERE file_path = ?", (new, old))
-                await db.execute("UPDATE jobs SET file_path = ? WHERE file_path = ? AND status = 'pending'", (new, old))
+                # Its failed jobs too, so Retry finds the file; the last one that
+                # failed only because the file had gone is queued again (Dec 2026).
+                await db.execute("UPDATE jobs SET file_path = ? WHERE file_path = ? "
+                                 "AND status IN ('pending', 'failed')", (new, old))
+                await db.execute(
+                    "UPDATE jobs SET status = 'pending', error_log = NULL, error_key = NULL, error_params = NULL "
+                    "WHERE id = (SELECT MAX(id) FROM jobs WHERE file_path = ? AND status = 'failed' "
+                    "            AND error_key = 'errors.sourceGoneLikelyConverted' AND finalized_at IS NULL) "
+                    "AND NOT EXISTS (SELECT 1 FROM jobs WHERE file_path = ? AND status IN ('pending', 'running'))",
+                    (new, new))
             await db.commit()
         finally:
             await db.close()
@@ -599,6 +608,22 @@ class FileWatcher:
                 msg += f" ({by_rule} skipped or kept from converting by a rule)"
             print(msg, flush=True)
         return queued
+
+    async def _unscanned_files(self, scanned_dirs: set[str], extensions: set[str]) -> set[str]:
+        """The files in the watched media folders with none in the Scanner yet
+        (check_once leaves those folders to the first scan)."""
+        db = await aiosqlite.connect(self.db_path)
+        try:
+            async with db.execute("SELECT path FROM media_dirs WHERE enabled = 1 AND auto_scan = 1") as cur:
+                unscanned = [r[0] for r in await cur.fetchall() if r[0] not in scanned_dirs]
+        finally:
+            await db.close()
+
+        def _walk() -> set[str]:
+            found = {str(p) for d in unscanned for root, dirs, files in walk_media_dir(d, [])
+                     for p in folder_candidates(Path(root), dirs, files, extensions)}
+            return found - already_converted(found, log=False)
+        return await asyncio.to_thread(_walk) if unscanned else set()
 
     async def _get_scanned_dirs(self) -> set[str]:
         """Get the set of top-level directories that have been scanned (have results in DB)."""
@@ -1365,6 +1390,10 @@ class FileWatcher:
         # Paired with new paths below before the safety belts: a moved file
         # still exists, so moving its row is safe whatever else vanished.
         possibly_moved = set(stale_path_set)
+        # A whole media folder moved to another share is missing like one that
+        # isn't mounted: its rows stay unless its files turn up (Dec 2026).
+        gone_dirs = tuple(d.rstrip("/") + "/" for d in missing_dirs)
+        possibly_moved |= {p for p in known_paths if p.startswith(gone_dirs)} if gone_dirs else set()
 
         # Sanity belt #0 (v0.10.0) — a media folder that walks to no files
         # at all while files are listed under it is a share that isn't
@@ -1505,7 +1534,9 @@ class FileWatcher:
         # Collect folder-level ignores (paths ending with /) for auto-tagging new files
         ignored_folders = [p for p in ignored_paths if p.endswith("/")]
 
-        moved = await self._carry_over_moves(possibly_moved, set(new_files_all))
+        # Moved to a folder added since and never scanned, too (Dec 2026).
+        unscanned = await self._unscanned_files(scanned_dirs, extensions) if possibly_moved else set()
+        moved = await self._carry_over_moves(possibly_moved, set(new_files_all) | (unscanned - known_paths))
         if moved:
             stale_path_set = stale_path_set - set(moved)
             new_files = [f for f in new_files if f not in set(moved.values())]
@@ -1519,8 +1550,8 @@ class FileWatcher:
 
         remaining_new = max(0, len(new_files) - 200)
 
-        if removed > 0 or added > 0:
-            print(f"[WATCHER] Removed {removed} stale, added {added} new"
+        if removed > 0 or added > 0 or moved:
+            print(f"[WATCHER] Removed {removed} stale, added {added} new, moved {len(moved)}"
                   + (f" ({remaining_new} more pending)" if remaining_new > 0 else ""),
                   flush=True)
             # Tell connected clients (the Scanner page) that the file
