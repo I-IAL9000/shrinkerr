@@ -463,3 +463,78 @@ def test_every_reason_to_keep_the_video_counts_as_discarded():
         assert db.execute(f"SELECT {ENCODE_DISCARDED} FROM (SELECT ? AS error_key)", (key,)).fetchone()[0] == 1
     for key in (None, "errors.sourceNotRemoved"):
         assert db.execute(f"SELECT {ENCODE_DISCARDED} FROM (SELECT ? AS error_key)", (key,)).fetchone()[0] == 0
+
+
+def _hevc(path):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=24:d=1", "-f", "lavfi",
+                    "-i", "sine=d=1", "-map", "0:v", "-map", "1:a", "-c:v", "libx265", "-preset", "ultrafast",
+                    "-x265-params", "log-level=error", "-c:a", "aac", "-metadata:s:a:0", "language=eng", str(path)], check=True)
+    return path
+
+
+async def _process(db_path, path, monkeypatch, job_type="convert"):
+    """Runs a conversion job; the encodes it started, and the job after."""
+    from backend.queue import QueueWorker
+    encoded = []
+
+    async def convert(**kw):
+        encoded.append(kw["input_path"])
+        return {"success": False, "output_path": None, "space_saved": 0, "error": "stop here"}
+    monkeypatch.setattr(backend.converter, "convert_file", convert)
+    job_id = await JobQueue(db_path).add_job(str(path), job_type, encoder="libx265")
+    await QueueWorker(db_path)._process_job(await _job(db_path, job_id))
+    return encoded, await _job(db_path, job_id)
+
+
+async def _row_saying(db_path, path, codec, needs, converted=0):
+    await _sql(db_path, "DELETE FROM scan_results")
+    await _sql(db_path, "INSERT INTO scan_results (file_path, file_size, video_codec, needs_conversion, converted, "
+                        "audio_tracks_json, subtitle_tracks_json, scan_timestamp) VALUES (?, 1, ?, ?, ?, '[]', '[]', 't')",
+               str(path), codec, needs, converted)
+
+
+@needs_libx265
+@pytest.mark.asyncio
+async def test_an_outdated_scanner_row_doesnt_convert_twice(test_db, film, tmp_path, monkeypatch):  # noqa: F811
+    """Episodes converted on 23 Sep were still H.264 to the Scanner, queued on
+    26 Sep with the rest, and encoded a second time."""
+    out = _hevc(tmp_path / "Show - S01E01 h265.mkv")
+    await _row_saying(test_db, out, "h264", 1)
+    encoded, job = await _process(test_db, out, monkeypatch)
+    assert encoded == [] and (job["status"], job["job_type"], job["error_log"]) == ("completed", "audio", None)
+    assert await _flags(test_db, out) == (0, 0)
+    async with aiosqlite.connect(test_db) as db:
+        async with db.execute("SELECT video_codec FROM scan_results") as cur:
+            assert (await cur.fetchone())[0] == "hevc"
+
+
+@needs_libx265
+@pytest.mark.asyncio
+@pytest.mark.parametrize("codec, needs, hevc_ticked", [
+    ("hevc", 0, False),  # Re-encode chosen by hand: the Scanner knows it's HEVC
+    ("h264", 0, False),  # and by hand under an outdated codec
+    ("h264", 1, True),   # HEVC is converted too: outdated, but still to convert
+])
+async def test_other_conversions_still_run(test_db, film, tmp_path, monkeypatch, codec, needs, hevc_ticked):  # noqa: F811
+    out = _hevc(tmp_path / "Film h265.mkv")
+    if hevc_ticked:
+        await _sql(test_db, "INSERT OR REPLACE INTO settings (key, value) VALUES ('source_codecs', '[\"h264\", \"hevc\"]')")
+    await _row_saying(test_db, out, codec, needs)
+    encoded, _ = await _process(test_db, out, monkeypatch)
+    assert encoded == [str(out)]
+
+
+@needs_libx265
+@pytest.mark.asyncio
+async def test_a_worker_isnt_given_a_second_conversion_either(test_db, film, tmp_path):  # noqa: F811
+    from backend.routes import nodes
+    out = _hevc(tmp_path / "Show - S01E02 h265.mkv")
+    await _row_saying(test_db, out, "h264", 1)
+    job_id = await JobQueue(test_db).add_job(str(out), "convert", encoder="libx265")
+    job = await _job(test_db, job_id)
+    assert not await nodes._needs_check(job)  # a file never converted goes straight to the node
+    await _sql(test_db, "INSERT INTO jobs (file_path, job_type, status, space_saved, created_at, completed_at) "
+                        "VALUES (?, 'convert', 'completed', 10, 't', '2026-09-23')", str(out))
+    assert await nodes._needs_check(job)
+    await nodes._check_tracks(job)
+    assert (await _job(test_db, job_id))["job_type"] == "audio"

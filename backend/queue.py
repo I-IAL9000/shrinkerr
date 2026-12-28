@@ -866,6 +866,14 @@ class JobQueue:
         finally:
             await db.close()
 
+    async def set_job_type(self, job_id: int, job_type: str) -> None:
+        db = await self._connect()
+        try:
+            await db.execute("UPDATE jobs SET job_type = ? WHERE id = ?", (job_type, job_id))
+            await db.commit()
+        finally:
+            await db.close()
+
     async def update_space_saved(self, job_id: int, space_saved: int) -> None:
         db = await self._connect()
         try:
@@ -1374,6 +1382,26 @@ async def tracks_changed_since_scan(db_path: str, file_path: str, probe: dict,
     return None
 
 
+async def _codec_row(db_path: str, path: str) -> dict:
+    db = await JobQueue(db_path)._connect()
+    try:
+        async with db.execute("SELECT video_codec, needs_conversion FROM scan_results WHERE file_path = ?", (path,)) as cur:
+            row = await cur.fetchone()
+        return dict(row) if row else {"video_codec": None, "needs_conversion": 0}
+    finally:
+        await db.close()
+
+
+async def _queued_by_an_old_codec(db_path: str, path: str, probe: dict) -> bool:
+    """Whether the Scanner wants `path` converted for its old codec, and it's
+    HEVC or AV1 already (Dec 2026: episodes converted on 23 Sep were encoded
+    again). Not when the Scanner doesn't: that was chosen by hand (Re-encode)."""
+    if (probe.get("video_codec") or "").lower() not in ("hevc", "av1") or probe.get("disc_type"):
+        return False
+    row = await _codec_row(db_path, path)
+    return bool(row["needs_conversion"]) and (row["video_codec"] or "").lower() not in ("hevc", "av1")
+
+
 async def plan_against_file(db_path: str, job: dict, probe: dict, audio_remove: list,
                             sub_remove: list) -> tuple[list, list, Optional[str]]:
     """M9 (v0.10.0): the indices to remove were chosen from the Scanner's
@@ -1384,7 +1412,23 @@ async def plan_against_file(db_path: str, job: dict, probe: dict, audio_remove: 
     stored on the job with job["direct_play"]. Returns (audio, subtitles,
     None), or the job's own lists and what changed when that can't be done
     (the job fails). Run by the server's worker and, for remote nodes,
-    before a node gets the job (routes/nodes.py)."""
+    before a node gets the job (routes/nodes.py).
+
+    A conversion queued because the Scanner still had the codec from before
+    the file was converted (or replaced) becomes a clean-up when the file as
+    it is doesn't need converting: job["job_type"] changes."""
+    if job["job_type"] in ("convert", "combined") and await _queued_by_an_old_codec(db_path, job["file_path"], probe):
+        from backend.routes.jobs import replan_track_work
+        replanned = await replan_track_work(job, probe)
+        if replanned is not None:
+            audio_remove, sub_remove, job["direct_play"] = replanned
+            await JobQueue(db_path).set_track_work(job["id"], audio_remove, sub_remove, job["direct_play"])
+            if not (await _codec_row(db_path, job["file_path"]))["needs_conversion"]:
+                job["job_type"] = "audio"
+                await JobQueue(db_path).set_job_type(job["id"], "audio")
+                print(f"[QUEUE] Job {job['id']}: the file is {probe.get('video_codec')} already, the Scanner was "
+                      f"outdated; not converted again, only cleaned up: {job['file_path']}", flush=True)
+            return audio_remove, sub_remove, None
     if not (audio_remove or sub_remove):
         return audio_remove, sub_remove, None
     changed = await tracks_changed_since_scan(db_path, job["file_path"], probe, audio_remove, sub_remove)
@@ -2881,6 +2925,7 @@ class QueueWorker:
             # worked out again from it if it changed (plan_against_file).
             audio_tracks_to_remove, subtitle_tracks_to_remove, changed = await plan_against_file(
                 self.db_path, job, probe, audio_tracks_to_remove, subtitle_tracks_to_remove)
+            job_type = job["job_type"]
             if changed:
                 print(f"[WORKER] Job {job_id}: {TRACKS_CHANGED_MSG} ({changed}): {file_path}", flush=True)
                 await self.queue.update_status(job_id, "failed", error_log=f"{TRACKS_CHANGED_MSG} ({changed})",

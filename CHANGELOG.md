@@ -90,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Add to Queue converts files whose conversion was discarded**: one that came out larger, missed the minimum VMAF or couldn't keep its HDR marked the file converted, so adding it again never converted it. Files marked that way are put right once, at start-up.
+- **A file that's already converted isn't converted twice when the Scanner is out of date**: the job checks the file's codec before it starts, corrects the Scanner and does only the track clean-up. Re-encode still converts it.
 - **Policies and Free space… leave out files whose conversion was discarded**: a policy could choose the same ones every night and queue nothing.
 - **Remote workers clean up when the conversion isn't used**: when the converted file came out larger, or couldn't keep the HDR, a worker left out the track removal too, and the server never noted "came out larger" or offered Keep anyway.
 - **A track clean-up on a remote worker no longer marks the file as converted**: a file still to convert was then never converted.

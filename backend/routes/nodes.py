@@ -310,6 +310,22 @@ def _removes_tracks(job: dict) -> bool:
     return False
 
 
+async def _needs_check(job: dict) -> bool:
+    """Whether a job is checked against its file before a node gets it: its
+    tracks to remove, or a file converted before (plan_against_file)."""
+    if _removes_tracks(job):
+        return True
+    if job.get("job_type") not in ("convert", "combined"):
+        return False
+    from backend.database import CONVERSION_JOB
+    db = await connect_db()
+    try:
+        async with db.execute(f"SELECT 1 FROM jobs WHERE file_path = ? AND {CONVERSION_JOB} LIMIT 1", (job["file_path"],)) as cur:
+            return await cur.fetchone() is not None
+    finally:
+        await db.close()
+
+
 async def _check_tracks(job: dict) -> None:
     import time
     import backend.database as database
@@ -468,7 +484,7 @@ async def request_job(req: RequestJobBody, request: Request):
         return {"job": None}
 
     job = dict(job)
-    if _removes_tracks(job) and not _tracks_checked_recently(job):
+    if not _tracks_checked_recently(job) and await _needs_check(job):
         _track_checks[job["id"]] = asyncio.create_task(_check_tracks(job))
         return {"job": None}  # the node asks again in a few seconds
     from backend.disk_reserve import wait_for_space
