@@ -382,10 +382,10 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
       const next = new Set<string>();
       if (hasAdv) {
         // Advanced search: the full matched set is known client-side — use it.
-        for (const fp of advSearchResults!) if (fp !== path) next.add(fp);
+        for (const fp of shownPaths) if (fp !== path && !(path.endsWith("/") && fp.startsWith(path))) next.add(fp);
       } else if (path.endsWith("/")) {
         // Deselecting a whole folder: keep every other folder prefix.
-        for (const f of folders) {
+        for (const f of displayFolders) {
           const pre = f.path + "/";
           if (pre !== path && !pre.startsWith(path)) next.add(pre);
         }
@@ -393,7 +393,7 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
         // Deselecting a single file: select every folder (the server resolves
         // folder prefixes to their files), then replace the file's own folder
         // with its individual files minus the deselected one so the rest stay.
-        for (const f of folders) next.add(f.path + "/");
+        for (const p of shownPaths) next.add(p);
         let folderKey: string | null = null;
         for (const [key, files] of loadedFiles) {
           if (files.some(f => f.file_path === path)) { folderKey = key; break; }
@@ -730,7 +730,9 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
 
   const handleHealthCheck = async (mode: "quick" | "thorough") => {
     const { queueHealthChecks } = await import("../api");
-    const paths = selectAllActive ? folders.map(f => f.path + "/") : Array.from(selectedPaths);
+    const paths = selectAllActive ? shownPaths : Array.from(selectedPaths);
+    // The server picks the files itself only when no search narrows them.
+    const wholeFilter = selectAllActive && !search.trim() && !advSearchResults;
     if (!paths.length && !selectAllActive) {
       toast(t("scanner:toasts.noSelection"));
       return;
@@ -743,10 +745,10 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
     }
     try {
       const res = await queueHealthChecks(
-        selectAllActive ? [] : paths,
+        wholeFilter ? [] : paths,
         mode,
         filter,
-        selectAllActive,
+        wholeFilter,
       );
       if (res.added > 0) {
         toast(t(mode === "thorough" ? "scanner:toasts.healthQueuedThorough" : "scanner:toasts.healthQueuedQuick", { count: res.added }), "success");
@@ -1038,9 +1040,13 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
   // Get all currently loaded and selected files
   const getSelectedFiles = (): ScannedFile[] => {
     const result: ScannedFile[] = [];
+    // After "Select all", files loaded before the search hid them aren't
+    // selected: Trash and Remove took them too (v0.9.165).
+    const shown = selectAllActive ? new Set(shownPaths) : null;
     for (const files of loadedFiles.values()) {
       for (const f of files) {
-        if (isSelected(f.file_path)) result.push(f);
+        const folder = f.file_path.slice(0, f.file_path.lastIndexOf("/") + 1);
+        if (shown ? shown.has(f.file_path) || shown.has(f.file_path + "/") || shown.has(folder) : isSelected(f.file_path)) result.push(f);
       }
     }
     return result;
@@ -1060,7 +1066,7 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
     if (selectAllActive) {
       // Select all: use the filter-based server-side resolution
       const anyIgnored = allFiles.some(f => f.ignored);
-      setEstimatePaths(folders.map(f => f.path + "/"));
+      setEstimatePaths(shownPaths);
       setEstimateHasIgnored(anyIgnored);
       return;
     }
@@ -1143,6 +1149,49 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
     ? { ...serverStats.counts, all: Math.max(serverStats.counts.all || 0, treeTotalFiles) }
     : { all: treeTotalFiles };
 
+  // Pre-compute the set of ancestor paths for advanced search results.
+  // A folder f should be shown if f.path is an ancestor of any matched file.
+  // Important: when advSearchResults is set but empty (0 matches), we must still
+  // return an empty Set — not null — so the filter runs and yields 0 folders,
+  // rather than showing all folders.
+  const advAncestorPaths = useMemo(() => {
+    if (!advSearchResults) return null;  // no advanced search active
+    const ancestors = new Set<string>();
+    for (const fp of advSearchResults) {
+      const parts = fp.split("/");
+      for (let i = 1; i < parts.length; i++) {
+        ancestors.add(parts.slice(0, i).join("/"));
+      }
+    }
+    return ancestors;  // may be empty if 0 matches
+  }, [advSearchResults]);
+
+  // Memoize the filtered folder list so this doesn't rerun on every render.
+  // Previous code ran O(N×M) + thousands of allocations on every render.
+  const displayFolders = useMemo(() => {
+    let result = folders;
+    const s = search.trim().toLowerCase();
+    if (s) {
+      const words = s.split(/\s+/);
+      result = result.filter(f => {
+        const haystack = f.path.toLowerCase();
+        return words.every(w => haystack.includes(w));
+      });
+    }
+    if (advAncestorPaths) {
+      result = result.filter(f => advAncestorPaths.has(f.path));
+    }
+    return result;
+  }, [folders, search, advAncestorPaths]);
+
+  // What "Select all" stands for: what the search shows, not everything in the
+  // filter (v0.9.165). An advanced search matches files, not whole folders.
+  const shownPaths = useMemo(() => {
+    if (!advSearchResults || advSearchResults.size === 0) return displayFolders.map(f => f.path + "/");
+    const shown = new Set(displayFolders.map(f => f.path));
+    return Array.from(advSearchResults).filter(fp => shown.has(fp.slice(0, fp.lastIndexOf("/"))));
+  }, [displayFolders, advSearchResults]);
+
   // Count selected items — for folder paths, use the folder's file count from tree data
   const selectedCount = useMemo(() => {
     // When advanced search is active, only count files that actually match the search.
@@ -1150,8 +1199,8 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
     const hasAdv = !!(advSearchResults && advSearchResults.size > 0);
 
     if (selectAllActive) {
-      if (hasAdv) return advSearchResults!.size;
-      return folders.reduce((sum, f) => sum + f.file_count, 0);
+      if (hasAdv) return shownPaths.length;
+      return displayFolders.reduce((sum, f) => sum + f.file_count, 0);
     }
 
     let count = 0;
@@ -1189,7 +1238,7 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
       }
     }
     return count;
-  }, [selectAllActive, selectedPaths, selectedFolderPrefixes, folders, advSearchResults]);
+  }, [selectAllActive, selectedPaths, selectedFolderPrefixes, folders, displayFolders, shownPaths, advSearchResults]);
 
   // Server-computed stats for StatsCards
   const ss = serverStats?.summary;
@@ -1204,41 +1253,6 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
     filesToConvert: 0, audioCleanup: 0, ignoredCount: 0, corruptCount: 0,
     estimatedSavingsGB: 0, totalScannedGB: 0,
   };
-
-  // Pre-compute the set of ancestor paths for advanced search results.
-  // A folder f should be shown if f.path is an ancestor of any matched file.
-  // Important: when advSearchResults is set but empty (0 matches), we must still
-  // return an empty Set — not null — so the filter runs and yields 0 folders,
-  // rather than showing all folders.
-  const advAncestorPaths = useMemo(() => {
-    if (!advSearchResults) return null;  // no advanced search active
-    const ancestors = new Set<string>();
-    for (const fp of advSearchResults) {
-      const parts = fp.split("/");
-      for (let i = 1; i < parts.length; i++) {
-        ancestors.add(parts.slice(0, i).join("/"));
-      }
-    }
-    return ancestors;  // may be empty if 0 matches
-  }, [advSearchResults]);
-
-  // Memoize the filtered folder list so this doesn't rerun on every render.
-  // Previous code ran O(N×M) + thousands of allocations on every render.
-  const displayFolders = useMemo(() => {
-    let result = folders;
-    const s = search.trim().toLowerCase();
-    if (s) {
-      const words = s.split(/\s+/);
-      result = result.filter(f => {
-        const haystack = f.path.toLowerCase();
-        return words.every(w => haystack.includes(w));
-      });
-    }
-    if (advAncestorPaths) {
-      result = result.filter(f => advAncestorPaths.has(f.path));
-    }
-    return result;
-  }, [folders, search, advAncestorPaths]);
 
   /**
    * Shared controls row: search + advanced + sort + view-toggle + refresh

@@ -795,6 +795,73 @@ class JobQueue:
 _last_backup_cleanup = 0.0  # Throttle: at most once per hour
 
 
+async def _row_and_history(db_path: str, path: str) -> tuple[Optional[dict], bool]:
+    """The Scanner's row for `path`, and whether the file is the output of a
+    finished conversion."""
+    db = await JobQueue(db_path)._connect()
+    try:
+        async with db.execute("SELECT video_codec, needs_conversion, native_language, subtitle_tracks_json "
+                              "FROM scan_results WHERE file_path = ?", (path,)) as cur:
+            row = await cur.fetchone()
+        async with db.execute("SELECT 1 FROM jobs WHERE file_path = ? AND status = 'completed' AND space_saved > 0 "
+                              "AND job_type IN ('convert', 'combined') LIMIT 1", (path,)) as cur:
+            return (dict(row) if row else None), await cur.fetchone() is not None
+    finally:
+        await db.close()
+
+
+async def queued_by_an_old_codec(db_path: str, job: dict) -> bool:
+    """Whether the Scanner wants the job's file converted for a codec that
+    isn't HEVC / AV1 although Shrinkerr converted it before: worth looking at
+    the file before a remote worker gets the job."""
+    if job["job_type"] not in ("convert", "combined"):
+        return False
+    row, converted_before = await _row_and_history(db_path, job["file_path"])
+    return bool(converted_before and row and row["needs_conversion"]
+                and (row["video_codec"] or "").lower() not in ("hevc", "av1"))
+
+
+async def already_converted(db_path: str, job: dict, probe: dict) -> bool:
+    """Whether a conversion was queued only because the Scanner still has the
+    codec from before the file was converted (or replaced): the file is HEVC /
+    AV1 and doesn't need converting. The Scanner's row is corrected then, and
+    the job has nothing left to do; its track removals were chosen from the
+    old row, so they aren't used either. Not when the Scanner doesn't want the
+    file converted: Re-encode was chosen by hand (v0.9.165)."""
+    from backend.scanner import (DEFAULT_SOURCE_CODECS, classify_audio_tracks, classify_subtitle_tracks,
+                                 codec_matches_source, detect_native_language)
+    codec, path = (probe.get("video_codec") or "").lower(), job["file_path"]
+    if job["job_type"] not in ("convert", "combined") or codec not in ("hevc", "av1") or probe.get("disc_type"):
+        return False
+    row, converted_before = await _row_and_history(db_path, path)
+    if not row or not row["needs_conversion"] or (row["video_codec"] or "").lower() in ("hevc", "av1"):
+        return False
+    db = await JobQueue(db_path)._connect()
+    try:
+        async with db.execute("SELECT value FROM settings WHERE key = 'source_codecs'") as cur:
+            setting = await cur.fetchone()
+        source_codecs = json.loads(setting["value"]) if setting and setting["value"] else list(DEFAULT_SOURCE_CODECS)
+        if codec_matches_source(codec, source_codecs) and not converted_before:
+            return False
+        native = row["native_language"] or detect_native_language(probe.get("audio_tracks") or [])
+        audio = [t.model_dump() for t in classify_audio_tracks(probe.get("audio_tracks") or [], native, probe.get("duration", 0))]
+        subs = [t.model_dump() for t in classify_subtitle_tracks(probe.get("subtitle_tracks") or [], native)]
+        subs += [t for t in json.loads(row["subtitle_tracks_json"] or "[]") if t.get("external")]
+        await db.execute(
+            "UPDATE scan_results SET video_codec = ?, needs_conversion = 0, video_conv_savings_bytes = 0, "
+            "converted = MAX(converted, ?), file_size = ?, audio_tracks_json = ?, subtitle_tracks_json = ?, "
+            "has_removable_tracks_flag = ?, has_removable_subs_flag = ?, has_und_tracks_flag = ? WHERE file_path = ?",
+            (codec, int(converted_before), probe.get("file_size") or 0, json.dumps(audio), json.dumps(subs),
+             int(any(not t["keep"] for t in audio)), int(any(not t["keep"] for t in subs)),
+             int(any((t["language"] or "und").lower() == "und" for t in audio + subs)), path))
+        await db.commit()
+    finally:
+        await db.close()
+    print(f"[QUEUE] Job {job['id']}: the file is {codec} already, the Scanner was outdated; "
+          f"not converted again: {path}", flush=True)
+    return True
+
+
 async def _cleanup_expired_backups():
     """Delete backup files older than backup_original_days. Runs at most once per hour."""
     import os
@@ -1795,6 +1862,11 @@ class QueueWorker:
                                            error_key="errors.probeFailed")
             return
         print(f"[WORKER] Job {job_id}: probed OK, duration={probe.get('duration', 0):.1f}s, codec={probe.get('video_codec', '?')}", flush=True)
+
+        if await already_converted(self.db_path, job, probe):
+            await self.queue.update_status(job_id, "completed")
+            await ws_manager.send_job_complete(job_id, "completed", 0, None)
+            return
 
         duration = probe.get("duration", 0.0)
         file_size = probe.get("file_size", 0)

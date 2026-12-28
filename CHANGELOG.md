@@ -5,6 +5,14 @@ All notable changes to Shrinkerr are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.165] — 2026-12-28
+
+### Fixed
+- **A file that's already converted isn't converted twice when the Scanner is out of date**: when the Scanner still had a file's old codec, Add to Queue encoded Shrinkerr's own HEVC output a second time. The job now looks at the file first, on the server and for remote workers, corrects the Scanner and leaves the file alone; tracks still to remove show up in the Scanner. Re-encode still converts it.
+- **A rescan no longer marks converted files as files to convert** when HEVC is ticked under Convert from.
+- **Select all in the Scanner keeps to the search**: with a title searched for, or an advanced search, Add to Queue and the health checks took everything in the filter, and Trash files and Remove could take files in folders you had open before searching.
+- **Restoring a backup on a busy server restores all of it**: with the database in use, the old one's log could be replayed onto the restored one, keeping the old data or damaging the file.
+
 ## [0.9.164] — 2026-12-27
 
 ### Fixed

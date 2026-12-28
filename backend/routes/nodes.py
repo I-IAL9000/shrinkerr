@@ -374,6 +374,26 @@ async def request_job(req: RequestJobBody, request: Request):
 
     job = dict(job)
 
+    # A file Shrinkerr converted before, with an outdated Scanner row, isn't
+    # encoded a second time (v0.9.165). Another node, or the server, may have
+    # taken the job while the file was read.
+    import backend.database as database
+    from backend.queue import JobQueue, already_converted, queued_by_an_old_codec
+    if await queued_by_an_old_codec(database.DB_PATH, job):
+        from backend.scanner import probe_file
+        probe = await probe_file(job["file_path"])
+        db = await connect_db()
+        try:
+            async with db.execute("SELECT status FROM jobs WHERE id = ?", (job["id"],)) as cur:
+                now = await cur.fetchone()
+        finally:
+            await db.close()
+        if not now or now["status"] != "pending":
+            return {"job": None}
+        if probe and await already_converted(database.DB_PATH, job, probe):
+            await JobQueue(database.DB_PATH).update_status(job["id"], "completed")
+            return {"job": None}  # the node asks again in a few seconds
+
     # Assign this job to the node
     assigned = await nm.assign_job_to_node(req.node_id, job)
     # Include the node's translate_encoder flag so the worker knows whether to

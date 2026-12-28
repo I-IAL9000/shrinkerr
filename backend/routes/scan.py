@@ -157,7 +157,12 @@ def _write_batch_sync_inner(db_path: str, batch: list, now: str, mark_new: bool 
                    ON CONFLICT(file_path) DO UPDATE SET
                        file_size=excluded.file_size,
                        video_codec=excluded.video_codec,
-                       needs_conversion=excluded.needs_conversion,
+                       -- Shrinkerr's own conversion isn't converted again when
+                       -- HEVC is ticked to convert from (v0.9.165); a new release
+                       -- under its name, in another codec, is.
+                       needs_conversion=CASE
+                           WHEN scan_results.converted = 1 AND excluded.video_codec IN ('hevc', 'av1')
+                           THEN 0 ELSE excluded.needs_conversion END,
                        audio_tracks_json=excluded.audio_tracks_json,
                        subtitle_tracks_json=excluded.subtitle_tracks_json,
                        -- v0.9.94: never let a re-scan downgrade an authoritative
@@ -192,7 +197,9 @@ def _write_batch_sync_inner(db_path: str, batch: list, now: str, mark_new: bool 
                        has_lossless_audio_flag=excluded.has_lossless_audio_flag,
                        has_external_subs_flag=excluded.has_external_subs_flag,
                        disc_type=excluded.disc_type,
-                       video_conv_savings_bytes=excluded.video_conv_savings_bytes,
+                       video_conv_savings_bytes=CASE
+                           WHEN scan_results.converted = 1 AND excluded.video_codec IN ('hevc', 'av1')
+                           THEN 0 ELSE excluded.video_conv_savings_bytes END,
                        has_und_tracks_flag=excluded.has_und_tracks_flag,
                        -- is_dubbed_flag: scan native is always heuristic -> 0; recomputed by refresh/set-language
                        is_dubbed_flag=0
@@ -557,7 +564,11 @@ def _scan_worker_process(paths: list[str], db_path: str, progress_file: str, can
                     _scope = " OR ".join("file_path LIKE ?" for _ in completed_paths)
                     _scope_params = [p.rstrip("/") + "/%" for p in completed_paths]
                     cur = db.execute(
-                        f"""UPDATE scan_results SET converted = 1
+                        f"""UPDATE scan_results SET converted = 1,
+                               needs_conversion = CASE WHEN video_codec IN ('hevc', 'av1')
+                                   THEN 0 ELSE needs_conversion END,
+                               video_conv_savings_bytes = CASE WHEN video_codec IN ('hevc', 'av1')
+                                   THEN 0 ELSE video_conv_savings_bytes END
                            WHERE converted = 0 AND ({_scope}) AND (
                                file_path IN (
                                    SELECT file_path FROM jobs
