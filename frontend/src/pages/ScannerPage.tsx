@@ -23,7 +23,7 @@ import RenameModal from "../components/RenameModal";
 import ReplaceCorruptModal from "../components/ReplaceCorruptModal";
 import type { ScannedFile, ScanProgress, AudioTrack, SubtitleTrack } from "../types";
 import { encoderSettingsLabel } from "../utils/encoderLabel";
-import { countFiles, covers, selectAllExcept, tick, toggle, untick } from "../utils/selection";
+import { countFiles, covers, selectAllExcept, selectSearched, tick, toggle, untick } from "../utils/selection";
 import { TRACKS_CHANGED } from "../components/FileDetail";
 import { useVisibleInterval } from "../useVisibleInterval";
 
@@ -1039,6 +1039,9 @@ export default function ScannerPage({ scanProgress, onClearScanProgress }: Scann
     if (selectAllActive || selectedPaths.size > 0) {
       setSelectAllActive(false);
       setSelectedPaths(new Set());
+    } else if (search.trim()) {
+      setFromSelectAll(true);
+      setSelectedPaths(selectSearched(folders, search.trim().toLowerCase().split(/\s+/)));
     } else {
       setSelectAllActive(true);
       setSelectedPaths(new Set());

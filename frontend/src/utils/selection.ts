@@ -48,6 +48,24 @@ export function selectAllExcept(
   return next;
 }
 
+// "Select all" while the list is searched (`words`, lower-case, matched
+// anywhere in the path): the titles it shows, not everything in the filter.
+// Each as the highest folder that has all the words itself, so everything
+// under it is a match and a show counts as ticked, not only its seasons.
+export function selectSearched(folders: Folder[], words: string[]): Set<string> {
+  const next = new Set<string>();
+  for (const folder of folders) {
+    const parts = folder.path.split("/").filter(Boolean);
+    for (let i = 1; i <= parts.length; i++) {
+      const branch = "/" + parts.slice(0, i).join("/");
+      if (!words.every(w => branch.toLowerCase().includes(w))) continue;
+      next.add(folder.is_file && i === parts.length ? branch : branch + "/");
+      break;
+    }
+  }
+  return next;
+}
+
 export function tick(selection: Set<string>, path: string): Set<string> {
   if (covers(selection, path)) return selection;
   const next = new Set<string>();
