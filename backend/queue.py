@@ -1109,10 +1109,23 @@ def local_node_outcome(job: dict, final_status: str) -> tuple[bool, bool]:
     return True, final_status != "failed"
 
 
+async def drop_held_output(db, job_id: int, review_json: str, params: Optional[str]) -> None:
+    """Delete the larger output a job holds for Keep anyway, and note that it's
+    gone. The caller commits."""
+    from backend.converter import discard_review_output
+    state = (json.loads(review_json) or {}).get("state") or {}
+    if state.get("review_path"):
+        await asyncio.to_thread(discard_review_output, state["review_path"])
+    try:
+        kept = {**json.loads(params or "{}"), "held": False}
+    except ValueError:
+        kept = {"held": False}
+    await db.execute("UPDATE jobs SET review_json = NULL, error_params = ? WHERE id = ?", (json.dumps(kept), job_id))
+
+
 async def expire_held_larger() -> int:
     """Larger outputs held for Keep anyway go when the originals would: after
     backup_original_days (none set: kept, as backups are). How many."""
-    from backend.converter import discard_review_output
     from backend.database import connect_db
     db = await connect_db()
     try:
@@ -1129,14 +1142,7 @@ async def expire_held_larger() -> int:
             "AND review_json IS NOT NULL AND julianday(completed_at) < julianday('now') - ?", (days,)) as cur:
             rows = await cur.fetchall()
         for job_id, review_json, params in rows:
-            state = (json.loads(review_json) or {}).get("state") or {}
-            if state.get("review_path"):
-                await asyncio.to_thread(discard_review_output, state["review_path"])
-            try:
-                kept = {**json.loads(params or "{}"), "held": False}
-            except ValueError:
-                kept = {"held": False}
-            await db.execute("UPDATE jobs SET review_json = NULL, error_params = ? WHERE id = ?", (json.dumps(kept), job_id))
+            await drop_held_output(db, job_id, review_json, params)
         await db.commit()
         if rows:
             print(f"[BACKUP] Deleted {len(rows)} larger output(s) held for Keep anyway (older than {days} days)", flush=True)
@@ -3452,8 +3458,9 @@ class QueueWorker:
 
             # Reorder: native language tracks first so they become the default playback track
             # (only if enabled in audio settings — default on)
+            _native_first = False
             try:
-                from backend.scanner import detect_native_language, languages_match, _is_cleanup_enabled
+                from backend.scanner import detect_native_language, native_audio_first, _is_cleanup_enabled
                 if not _is_cleanup_enabled("reorder_native_audio"):
                     raise Exception("reorder disabled")
                 native_lang = detect_native_language(raw_tracks)
@@ -3471,18 +3478,11 @@ class QueueWorker:
                         await db_nl.close()
                 except Exception:
                     pass
-                if native_lang and native_lang.lower() != "und":
-                    native_indices = []
-                    other_indices = []
-                    for idx in keep_indices:
-                        track = next((t for t in raw_tracks if t["stream_index"] == idx), None)
-                        if track and languages_match((track.get("language") or "").lower(), native_lang.lower()):
-                            native_indices.append(idx)
-                        else:
-                            other_indices.append(idx)
-                    if native_indices and native_indices[0] != keep_indices[0]:
-                        keep_indices = native_indices + other_indices
-                        print(f"[WORKER] Reordered audio: native ({native_lang}) tracks first", flush=True)
+                reordered = native_audio_first([t for t in raw_tracks if t["stream_index"] in keep_indices], native_lang)
+                if reordered:
+                    keep_indices = [t["stream_index"] for t in reordered]
+                    _native_first = True
+                    print(f"[WORKER] Reordered audio: native ({native_lang}) tracks first", flush=True)
             except Exception as exc:
                 print(f"[WORKER] Audio reorder failed (non-fatal): {exc}", flush=True)
 
@@ -3555,6 +3555,7 @@ class QueueWorker:
                     compat_settings=_live if _direct_play else None,
                     originals=_live,
                     drop_dolby_vision=bool(_drop_dv),
+                    default_first=_native_first,
                 )
                 if not result["success"] and job_id in self._cancel_flags:
                     await self.queue.update_status(job_id, "cancelled", error_log="Cancelled by user",
@@ -4210,7 +4211,7 @@ class QueueWorker:
             # v0.9.132: localized via notification_language.
             from backend.notifications import notify_queue_complete
             stats = await self.queue.get_stats()
-            if stats["pending"] == 0 and stats["running"] <= 1:
+            if stats["pending"] == 0 and stats["running"] == 0:  # this job is completed already
                 def _fmt(b: int) -> str:
                     if b >= 1024**4: return f"{b / 1024**4:.2f} TB"
                     if b >= 1024**3: return f"{b / 1024**3:.1f} GB"

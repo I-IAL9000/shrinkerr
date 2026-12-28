@@ -618,6 +618,7 @@ async def execute_job(client: ServerClient, node_id: str, job: dict, worker_capa
                 delete_merged_subs=job.get("delete_external_subs_after_merge"),
                 output_codec=job.get("output_codec"),
                 vmaf_target_start_cq=job.get("vmaf_target_start_cq"),  # where the folder's last search landed
+                native_language=job.get("native_language"),
                 is_cancelled=lambda: cancel_flag,
             )
             frames = result.pop("frames", None)  # before / after (v0.10.0), sent with the result
@@ -672,15 +673,20 @@ async def execute_job(client: ServerClient, node_id: str, job: dict, worker_capa
             direct_play = remux_fixes(job)  # v0.10.0: the remux to MKV is the fix
             from backend import dovi
             drop_dv = dovi.remux_drop(probe, job.get("dolby_vision_mode"))  # v0.10.0: "Convert to HDR10"
-            if audio_remove or sub_remove or ocr_planned or direct_play or drop_dv:
+            # The original language first, as the server's own clean-ups (v0.10.0).
+            from backend.scanner import native_audio_first
+            native_first = native_audio_first([t for t in probe.get("audio_tracks", [])
+                                               if t["stream_index"] not in audio_remove], job.get("native_language"))
+            if audio_remove or sub_remove or ocr_planned or direct_play or drop_dv or native_first:
                 await progress_cb(progress=95, step="removing tracks" if audio_remove or sub_remove else (
                     "converting subtitles" if ocr_planned else (
-                        "fixing for direct play" if direct_play else "removing Dolby Vision")))
+                        "fixing for direct play" if direct_play else (
+                            "removing Dolby Vision" if drop_dv else "reordering audio"))))
                 # v0.9.155: remux_audio takes KEEP lists. Passing the remove
                 # lists positionally kept exactly the tracks meant to go (and
                 # sent the subtitle list as `duration`). Derive them like the
                 # server's own audio path does (queue.py), from the probe.
-                keep_audio = [t["stream_index"] for t in probe.get("audio_tracks", [])
+                keep_audio = [t["stream_index"] for t in native_first or probe.get("audio_tracks", [])
                               if t["stream_index"] not in audio_remove]
                 keep_subs = ([t["stream_index"] for t in probe.get("subtitle_tracks", [])
                               if t["stream_index"] not in sub_remove] if sub_remove else None)
@@ -697,6 +703,7 @@ async def execute_job(client: ServerClient, node_id: str, job: dict, worker_capa
                                    "trash_original_after_conversion": bool(job.get("trash_original_after_conversion")),
                                    "backup_folder": job.get("backup_folder") or ""},
                         drop_dolby_vision=bool(drop_dv),
+                        default_first=bool(native_first),
                     )
                 except Exception as exc:
                     audio_result = {"success": False, "error": str(exc)}

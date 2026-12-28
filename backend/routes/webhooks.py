@@ -181,7 +181,7 @@ async def webhook_status():
         await db.close()
 
     from backend.routes.jobs import _worker
-    paused = _worker.paused if _worker else False
+    paused = _worker._paused if _worker else False
 
     return {
         "running": running,

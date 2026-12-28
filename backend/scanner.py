@@ -1677,6 +1677,20 @@ def needs_native_reorder(audio_tracks, native_language: Optional[str]) -> bool:
     return any(is_native) and not is_native[0]
 
 
+def native_audio_first(tracks: list[dict], native_language: Optional[str]) -> Optional[list[dict]]:
+    """The kept tracks with the original language's first, each marked with
+    `default`; None when they're in order already (needs_native_reorder says
+    whether the setting is on). The flag has to move too: the old first track
+    kept it, and players went on picking that one (v0.10.0)."""
+    native = (native_language or "").lower()
+    if not tracks or not native or native == "und":
+        return None
+    first = [t for t in tracks if languages_match((t.get("language") or "").lower(), native)]
+    if not first or first[0] is tracks[0]:
+        return None
+    return [{**t, "default": i == 0} for i, t in enumerate(first + [t for t in tracks if t not in first])]
+
+
 def removable_audio_flag(audio_tracks, native_language: Optional[str]) -> int:
     """scan_results.has_removable_tracks_flag (the Audio cleanup filter): the
     file has audio work — a track to remove, or its original-language audio

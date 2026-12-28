@@ -838,6 +838,8 @@ def _build_ffmpeg_cmd_impl(
                 cmd += [f"-c:a:{out_idx}"] + _audio_codec_args(target_lossless_codec, target_lossless_bitrate, out_idx)
             else:
                 cmd += [f"-c:a:{out_idx}"] + _audio_codec_args(audio_codec, audio_bitrate, out_idx)
+            if "default" in track:  # moved first, or behind it (native_audio_first)
+                cmd += [f"-disposition:a:{out_idx}", "+default" if track["default"] else "-default"]
             # v0.7.29: for disc conversions, stamp the detected language on
             # the output stream (the bluray:/concat: input protocol strips
             # it). The keep-list track dict carries `language` and is in
@@ -3291,6 +3293,7 @@ async def convert_file(
     pre_probe: Optional[dict] = None,
     output_codec: Optional[str] = None,
     vmaf_target_start_cq: Optional[float] = None,
+    native_language: Optional[str] = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
     _target_retry: Optional[dict] = None,
 ) -> dict:
@@ -3699,8 +3702,10 @@ async def convert_file(
                 await db_nl.close()
         except Exception:
             pass
+        if native_language is not None:  # a remote worker's, from the server's row (v0.10.0)
+            native_lang = native_language
         # Fall back to track-based detection only if scan_results didn't have it
-        if not native_lang:
+        elif not native_lang:
             try:
                 from backend.scanner import detect_native_language
                 native_lang = detect_native_language(probe_audio_tracks)
@@ -3709,12 +3714,12 @@ async def convert_file(
 
         # Reorder: native-language tracks first (if enabled in settings)
         try:
-            from backend.scanner import languages_match, _is_cleanup_enabled
-            if _is_cleanup_enabled("reorder_native_audio") and native_lang and native_lang.lower() != "und":
-                native = [t for t in kept if languages_match((t.get("language") or "").lower(), native_lang.lower())]
-                others = [t for t in kept if t not in native]
-                if native and (not kept or native[0] is not kept[0]):
-                    kept = native + others
+            from backend.scanner import native_audio_first, _is_cleanup_enabled
+            # (a worker has no settings of its own: "" from the server is off)
+            if native_language is not None or _is_cleanup_enabled("reorder_native_audio"):
+                reordered = native_audio_first(kept, native_lang)
+                if reordered:
+                    kept = reordered
                     print(f"[CONVERT] Reordered audio: native ({native_lang}) tracks first", flush=True)
         except Exception:
             pass

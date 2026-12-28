@@ -107,6 +107,7 @@ def build_remux_cmd(
     video_map: str = "0:V:0?",
     compat_track: dict | None = None,
     drop_dolby_vision: bool = False,
+    default_first: bool = False,
 ) -> list[str]:
     """
     Build an ffmpeg command to remux keeping only the specified audio and subtitle stream indices.
@@ -128,6 +129,9 @@ def build_remux_cmd(
 
     `drop_dolby_vision` (v0.10.0): the video's Dolby Vision is removed, the
     HDR10 (and HDR10+) under it copied (dovi.remux_drop).
+
+    `default_first` (v0.10.0): the audio was reordered (the original language
+    first), so the first track becomes the default one, whatever was before.
     """
     # Subtitle codecs matroska can't accept on -c copy — must be transcoded
     # to srt. mov_text is the mp4/QuickTime text codec; tx3g is its
@@ -239,6 +243,8 @@ def build_remux_cmd(
         lang = (audio_languages or {}).get(idx)
         if lang and str(lang).lower() != "und":
             audio_lang_args += [f"-metadata:s:a:{out_a_idx}", f"language={lang}"]
+        if default_first:
+            audio_lang_args += [f"-disposition:a:{out_a_idx}", "-default" if out_a_idx else "+default"]
 
     if ext_subs or keep_subtitle_indices is not None or subtitle_stream_codecs:
         # Use per-stream codec args + copy for non-sub streams.
@@ -321,6 +327,7 @@ async def remux_audio(
     compat_settings: dict | None = None,
     originals: dict | None = None,
     drop_dolby_vision: bool = False,
+    default_first: bool = False,
 ) -> dict:
     """_remux_audio, after reading the kept image subtitles (PGS / VobSub)
     into SRT tracks with OCR when `image_subs_to_srt` (v0.10.0): they're
@@ -389,7 +396,7 @@ async def remux_audio(
                                   keep_subtitle_indices, audio_languages, proc_callback, on_output_placed,
                                   ocr_subs=ocr_subs, vtt_subs=vtt_subs, compat_track=compat_track, originals=originals,
                                   drop_replaced=bool(ocr_subs) and not keep_image_subs,
-                                  drop_dolby_vision=drop_dolby_vision)
+                                  drop_dolby_vision=drop_dolby_vision, default_first=default_first)
     finally:
         if ocr_dir:
             shutil.rmtree(ocr_dir, ignore_errors=True)
@@ -410,6 +417,7 @@ async def _remux_audio(
     compat_track: dict | None = None,
     originals: dict | None = None,
     drop_dolby_vision: bool = False,
+    default_first: bool = False,
 ) -> dict:
     """
     Remux a file, keeping only the specified audio streams.
@@ -502,6 +510,7 @@ async def _remux_audio(
         video_map=_video_map(film),
         compat_track=compat_track,
         drop_dolby_vision=drop_dolby_vision,
+        default_first=default_first,
     )
     # Used by the worker to populate update_conversion_log so the
     # Completed tab's expanded view has something to show on

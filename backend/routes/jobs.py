@@ -2052,7 +2052,8 @@ async def undo_conversion(job_id: int):
     db = await connect_db()
     try:
         async with db.execute(
-            "SELECT file_path, original_file_path, backup_path, status, job_type FROM jobs WHERE id = ?",
+            "SELECT file_path, original_file_path, backup_path, status, job_type, review_json, error_params "
+            "FROM jobs WHERE id = ?",
             (job_id,),
         ) as cur:
             job = await cur.fetchone()
@@ -2105,6 +2106,11 @@ async def undo_conversion(job_id: int):
         await db.execute(
             "UPDATE jobs SET status = 'reverted' WHERE id = ?", (job_id,)
         )
+        # A larger output held for Keep anyway goes too: only completed jobs'
+        # expire, so it stayed on disk for good (v0.10.0).
+        if job["review_json"]:
+            from backend.queue import drop_held_output
+            await drop_held_output(db, job_id, job["review_json"], job["error_params"])
 
         # Reset scan_results for this file (a disc row is a disc again — an
         # ISO too: by its name alone it wasn't, and the Scanner's Disc / ISO

@@ -507,11 +507,28 @@ async def request_job(req: RequestJobBody, request: Request):
             "              'review_before_replace', 'convert_dts', 'audio_compat_track', 'audio_compat_codec', "
             "              'audio_compat_bitrate', 'audio_compat_loudnorm', "
             "              'image_subs_to_srt', 'image_subs_keep_original', 'compare_frames', 'dolby_vision_mode', "
-            "              'delete_external_subs_after_merge')"
+            "              'delete_external_subs_after_merge', "
+            "              'audio_codec', 'audio_bitrate', 'target_resolution', 'output_codec')"
         ) as cur:
             srv_settings = {r["key"]: r["value"] for r in await cur.fetchall()}
+        async with db.execute("SELECT native_language FROM scan_results WHERE file_path = ?", (job["file_path"],)) as cur:
+            row = await cur.fetchone()
     finally:
         await db.close()
+    # What a job leaves to Settings (no rule, nothing picked) is read when it's
+    # encoded, and a worker has no settings: it used CRF 20 / medium, copied
+    # audio, the source's size and HEVC whatever the server said (v0.10.0).
+    own_encoder = (job.get("encoder") or "nvenc").lower()
+    for key in ("audio_codec", "audio_bitrate", "target_resolution", "output_codec",
+                *(("libx265_preset", "libx265_crf") if own_encoder == "libx265" else ())):
+        if assigned.get(key) is None and srv_settings.get(key):
+            try:
+                assigned[key] = int(srv_settings[key]) if key in ("audio_bitrate", "libx265_crf") else srv_settings[key]
+            except ValueError:
+                pass
+    # Whose audio goes first: the Scanner's original language ("" when the setting's off).
+    from backend.scanner import _is_cleanup_enabled
+    assigned["native_language"] = (row["native_language"] if row else None) if _is_cleanup_enabled("reorder_native_audio") else ""
     assigned["vmaf_analysis_enabled"] = (
         srv_settings.get("vmaf_analysis_enabled", "true").lower() == "true"
     )
@@ -604,7 +621,7 @@ async def request_job(req: RequestJobBody, request: Request):
             db = await connect_db()
             try:
                 assigned["vmaf_target_start_cq"] = await vmaf_target.remembered_cq(
-                    db, job["file_path"], target, encoder, job.get("output_codec") or "hevc")
+                    db, job["file_path"], target, encoder, assigned.get("output_codec") or "hevc")
             finally:
                 await db.close()
         except Exception as exc:
@@ -640,13 +657,13 @@ async def request_job(req: RequestJobBody, request: Request):
     # (worker falls back to hardcoded p6/CQ20).
     gpu_fallback_preset = (srv_settings.get("libx265_gpu_fallback_preset") or "").strip()
     gpu_fallback_cq_raw = (srv_settings.get("libx265_gpu_fallback_cq") or "").strip()
-    if gpu_fallback_preset:
+    if gpu_fallback_preset and own_encoder not in ("nvenc", "hevc_nvenc"):  # for CPU jobs only (v0.10.0)
         assigned["default_nvenc_preset"] = gpu_fallback_preset
         try:
             assigned["default_nvenc_cq"] = int(gpu_fallback_cq_raw) if gpu_fallback_cq_raw else None
         except (TypeError, ValueError):
             assigned["default_nvenc_cq"] = None
-    elif srv_settings.get("default_encoder", "").lower() == "nvenc":
+    elif own_encoder in ("nvenc", "hevc_nvenc") or srv_settings.get("default_encoder", "").lower() == "nvenc":
         assigned["default_nvenc_preset"] = srv_settings.get("nvenc_preset")
         try:
             _cq = srv_settings.get("nvenc_cq")

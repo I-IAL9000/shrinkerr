@@ -89,6 +89,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo mode never hands out the API key, backups or download scripts; links in the in-app changelog only open http(s) addresses; scan progress and cancel files live in the data folder instead of fixed names in `/tmp`.
 
 ### Fixed
+- **The original language is the default track after it's moved first**: the old first track kept its default flag, so players went on starting with it.
+- **Remote workers follow Settings for jobs without a rule**: the CPU preset and CRF, NVENC's when a rule picked it, the audio codec and bitrate, the resolution and AV1 (they used built-in defaults), and the original language goes first there too.
+- **Undoing a job whose conversion came out larger** also deletes the larger file held for Keep anyway; it stayed in `.shrinkerr-review` for good.
+- **"Queue Complete" waits for the last job**: with several jobs at once it was sent while others were still running, and again after each.
+- **`GET /api/webhooks/status`** always answered with an error 500.
 - **Rules keep working when Plex, Jellyfin or Emby is down during a sync**: the sync, every 3 hours, deleted the saved labels, collections, genres, tags and watched statuses and stored nothing, so a rule on one ("ignore" included) stopped matching until the next sync that worked. What can't be read stays as it was, and Sync from Plex says when Plex can't be reached.
 - **A label on a movie file that shares its folder with other movies is only that movie's**: loose in the library's folder, or in one such as Movies/Action, its label, collection, genre, tag, watched status, last play and Maintainerr collection counted for every movie there.
 - **Rules work with Plex, Jellyfin and Emby on Windows**: with a path mapping to a Windows folder (`/media/Movies=D:\Films`), a Plex rule (label, collection, genre, library or watched status) matched nothing, and a Jellyfin or Emby one on a movie's tag, genre or watched status could match the whole library. Plex on Windows is also asked to scan a converted file's folder when the mapping is for a folder above its libraries (`/media=D:\Media`).
