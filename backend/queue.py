@@ -1402,6 +1402,19 @@ async def _queued_by_an_old_codec(db_path: str, path: str, probe: dict) -> bool:
     return bool(row["needs_conversion"]) and (row["video_codec"] or "").lower() not in ("hevc", "av1")
 
 
+async def _mark_if_converted_before(db_path: str, path: str) -> None:
+    """An outdated row has lost its converted mark too; without it, a file
+    Shrinkerr converted is one to convert when HEVC is under Convert from."""
+    from backend.database import CONVERSION_JOB
+    db = await JobQueue(db_path)._connect()
+    try:
+        await db.execute("UPDATE scan_results SET converted = 1 WHERE file_path = ? AND EXISTS "
+                         f"(SELECT 1 FROM jobs WHERE file_path = ? AND {CONVERSION_JOB})", (path, path))
+        await db.commit()
+    finally:
+        await db.close()
+
+
 async def plan_against_file(db_path: str, job: dict, probe: dict, audio_remove: list,
                             sub_remove: list) -> tuple[list, list, Optional[str]]:
     """M9 (v0.10.0): the indices to remove were chosen from the Scanner's
@@ -1419,6 +1432,7 @@ async def plan_against_file(db_path: str, job: dict, probe: dict, audio_remove: 
     it is doesn't need converting: job["job_type"] changes."""
     if job["job_type"] in ("convert", "combined") and await _queued_by_an_old_codec(db_path, job["file_path"], probe):
         from backend.routes.jobs import replan_track_work
+        await _mark_if_converted_before(db_path, job["file_path"])
         replanned = await replan_track_work(job, probe)
         if replanned is not None:
             audio_remove, sub_remove, job["direct_play"] = replanned

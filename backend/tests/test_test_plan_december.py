@@ -510,6 +510,20 @@ async def test_an_outdated_scanner_row_doesnt_convert_twice(test_db, film, tmp_p
 
 @needs_libx265
 @pytest.mark.asyncio
+async def test_nor_when_hevc_is_converted_too(test_db, film, tmp_path, monkeypatch):  # noqa: F811
+    """With HEVC ticked under Convert from, Shrinkerr's own output still isn't."""
+    out = _hevc(tmp_path / "Show - S01E03 h265.mkv")
+    await _sql(test_db, "INSERT OR REPLACE INTO settings (key, value) VALUES ('source_codecs', '[\"h264\", \"hevc\"]')")
+    await _row_saying(test_db, out, "h264", 1)
+    await _sql(test_db, "INSERT INTO jobs (file_path, job_type, status, space_saved, created_at, completed_at) "
+                        "VALUES (?, 'convert', 'completed', 10, 't', '2026-09-23')", str(out))
+    encoded, job = await _process(test_db, out, monkeypatch)
+    assert encoded == [] and (job["status"], job["job_type"]) == ("completed", "audio")
+    assert await _flags(test_db, out) == (1, 0)
+
+
+@needs_libx265
+@pytest.mark.asyncio
 @pytest.mark.parametrize("codec, needs, hevc_ticked", [
     ("hevc", 0, False),  # Re-encode chosen by hand: the Scanner knows it's HEVC
     ("h264", 0, False),  # and by hand under an outdated codec
