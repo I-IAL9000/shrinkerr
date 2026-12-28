@@ -1,7 +1,7 @@
 """The savings estimate learns from finished conversions (v0.10.0): a factor
-on the CQ curve per CQ, and per bits-per-pixel band, source and codec, shrunk
-toward the broader group; stored per-file estimates follow it and the default
-quality."""
+on the output size the CQ curve gives, per CQ, and per bits-per-pixel band,
+source and codec, shrunk toward the broader group; stored per-file estimates
+follow it and the default quality."""
 import json
 import shutil
 import subprocess
@@ -14,13 +14,20 @@ from backend.encoding_estimates import cq_to_savings_pct
 
 GB = 1024 ** 3
 HOUR = 3600
+
+
+def left(cq):
+    """The share of the file the curve leaves at `cq`."""
+    return 1 - cq_to_savings_pct(cq)
+
+
 # 1080p, an hour: 1 GB is ~0.046 bits per pixel (band 0), 8 GB ~0.37 (band 3)
 
 
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     monkeypatch.setattr(sm, "_model", sm.SavingsModel())
-    monkeypatch.setattr(sm, "_state", {"counter": None, "built": 0.0, "cq": None})
+    monkeypatch.setattr(sm, "_state", {"counter": None, "built": 0.0, "cq": None, "target": None, "searched": False})
 
 
 def test_bands_and_codecs():
@@ -64,27 +71,67 @@ def test_the_curve_until_it_learns_then_shrunk_groups():
                 path="/m/Film.1080p.BluRay.x264.mkv")
     assert sm.SavingsModel().video_pct(20, **film) == cq_to_savings_pct(20)
     br, web = (3, "bluray", "h264"), (0, "webdl", "h264")
-    model = sm.fit([(1.5, 20, br)] * 30 + [(0.5, 20, web)] * 10 + [(1.0, 20, ("?", "other"))] * 10)
+    model = sm.fit([(0.5 * left(20), 20, br)] * 30 + [(1.5 * left(20), 20, web)] * 10
+                   + [(left(20), 20, ("?", "other"))] * 10)
     assert model.samples == 50
-    assert model.factor(br) > model.factor((3, "bluray")) > model.factor((3,)) > model.factor(()) > model.factor(web)
+    assert model.factor(br) < model.factor((3, "bluray")) < model.factor((3,)) < model.factor(()) < model.factor(web)
     assert model.factor((3, "bluray", "mpeg2")) == model.factor((3, "bluray"))  # no MPEG-2 seen: the source's
     assert model.factor((1, "webdl", "h264")) == model.factor(())  # no band 1 seen: everything's
     big = model.video_pct(20, **film)
     small = model.video_pct(20, **{**film, "file_size": GB, "path": "/m/Film.1080p.WEB-DL.x264.mkv"})
     assert big > cq_to_savings_pct(20) > small
-    assert sm.fit([(2.5, 26, br)] * 1000).video_pct(26, **film) == 0.95
+    assert sm.fit([(0.0, 26, br)] * 1000).video_pct(26, **film) == sm.MAX_PCT
+    assert sm.fit([(1.0, 26, br)] * 1000).video_pct(26, **film) == pytest.approx(0, abs=0.02)
 
 
 def test_each_cq_learns_its_own_factor():
-    """The curve's shape isn't every library's: here CQ 27 saved half of what
-    it says, CQ 36 all of it. One factor for both was wrong at both."""
+    """The curve's shape isn't every library's: here CQ 27 left twice what it
+    says, CQ 36 just that. One factor for both was wrong at both."""
     film = (3, "bluray", "h264")
-    model = sm.fit([(0.5, 27, film)] * 200 + [(1.0, 36, film)] * 200)
-    pct = {cq: model.video_pct(cq, file_size=8 * GB, duration=HOUR, height=1080, codec="h264",
-                               path="/m/Film.1080p.BluRay.x264.mkv") / cq_to_savings_pct(cq) for cq in (27, 30, 36, 40)}
-    assert pct[27] == pytest.approx(0.5, abs=0.03) and pct[36] == pytest.approx(1.0, abs=0.03)
-    assert pct[27] < pct[30] < pct[36] and pct[40] == pytest.approx(pct[36])  # between: a line; past: the nearest
-    assert sm.fit([(0.5, 27, film)] * 5).by_cq == {}  # too few at a CQ: the curve's shape
+    model = sm.fit([(2 * left(27), 27, film)] * 200 + [(left(36), 36, film)] * 200)
+    share = {cq: (1 - model.video_pct(cq, file_size=8 * GB, duration=HOUR, height=1080, codec="h264",
+                                      path="/m/Film.1080p.BluRay.x264.mkv")) / left(cq) for cq in (27, 30, 36, 40)}
+    assert share[27] == pytest.approx(2.0, abs=0.1) and share[36] == pytest.approx(1.0, abs=0.05)
+    assert share[27] > share[30] > share[36] and share[40] == pytest.approx(share[36])  # between: a line; past: the nearest
+    assert sm.fit([(2 * left(27), 27, film)] * 5).by_cq == {}  # too few at a CQ: the curve's shape
+
+
+REMUX = dict(file_size=36 * GB, duration=3 * HOUR, width=1920, height=1080, codec="h264",
+             path="/m/Film (2018) 1080p Remux DTS-HD MA 5.1.mkv")
+
+
+def _library():
+    """The maintainer's, 28 Dec 2026: WEB-DLs at every CQ, remuxes at CQ 25."""
+    web, remux = (2, "webdl", "h264"), (4, "remux", "h264")
+    return ([(0.59, 25, web)] * 500 + [(0.53, 27, web)] * 3000 + [(0.26, 36, web)] * 1000
+            + [(0.26, 25, remux)] * 400)
+
+
+def test_a_remux_past_the_cqs_it_was_converted_at():
+    """Its savings at CQ 25 (74 %, where the curve says 65), scaled up to a
+    higher CQ's, went over the cap: every remux at CQ 27 and up was estimated
+    to save 95 %. They saved 79 to 96 %."""
+    model = sm.fit(_library())
+    pct = {cq: model.video_pct(cq, **REMUX) for cq in (25, 28, 36)}
+    assert pct[25] == pytest.approx(0.74, abs=0.02)
+    assert pct[25] < pct[28] < pct[36] < 0.93
+    assert 0.75 < pct[28] < 0.86
+
+
+def test_conversions_with_a_vmaf_target_teach_it():
+    """A search picks a low CQ for the titles that need it, so at the same CQ
+    they come out larger than ones converted at a fixed quality."""
+    web = (2, "webdl", "h264")
+    film = dict(file_size=int(3.5 * GB), duration=HOUR, width=1920, height=1080, codec="h264", path="/m/S01E01 WEBDL.mkv")
+    assert sm.file_groups(*(film[k] for k in ("file_size", "duration", "width", "height", "codec", "path"))) == web
+    plain = sm.fit(_library())
+    assert plain.video_pct(27, searched=True, **film) == plain.video_pct(27, **film)  # none yet
+    model = sm.fit(_library() + [(0.53 * 1.2, 27, web, None, True)] * 300)
+    assert model.samples == len(_library()) + 300
+    assert 1 - model.video_pct(27, searched=True, **film) == pytest.approx(0.53 * 1.2, abs=0.02)
+    assert 1 - model.video_pct(27, **film) == pytest.approx(0.53, abs=0.02)  # a fixed quality's doesn't move
+    only = sm.fit([(0.2, 28, (4, "remux", "h264"), None, True)] * 200)  # every conversion has one
+    assert only.video_pct(28, searched=True, **REMUX) == pytest.approx(0.8, abs=0.02)
 
 
 def _row(**kw):
@@ -95,11 +142,11 @@ def _row(**kw):
 
 
 def test_which_jobs_teach_it():
-    ratio = 0.75 / cq_to_savings_pct(20)
-    assert sm.sample(_row()) == (pytest.approx(ratio), 20, (3, "bluray", "h264"), None)
-    assert sm.sample(_row(encoder="libx265", cq=None, crf=24))[:2] == (pytest.approx(0.75 / cq_to_savings_pct(22)), 22)
-    assert sm.sample(_row(out_size=9 * GB))[0] == 0  # a discarded larger output: no savings
-    for skipped in (dict(output_codec="av1"), dict(vmaf_target='{"cq": 22}'), dict(audio_tracks_to_remove="[2]"),
+    assert sm.sample(_row()) == (0.25, 20, (3, "bluray", "h264"), None, False)
+    assert sm.sample(_row(encoder="libx265", cq=None, crf=24))[:2] == (0.25, 22)
+    assert sm.sample(_row(out_size=9 * GB))[0] == 1  # a discarded larger output: no savings
+    assert sm.sample(_row(cq=26, vmaf_target='{"cq": 26}')) == (0.25, 26, (3, "bluray", "h264"), None, True)
+    for skipped in (dict(output_codec="av1"), dict(audio_tracks_to_remove="[2]"),
                     dict(in_size=0), dict(out_size=None)):
         assert sm.sample(_row(**skipped)) is None, skipped
     # A remux's lossless audio re-encoded: its whole saving teaches remuxes
@@ -138,9 +185,8 @@ def test_a_resize_is_estimated():
 
 def test_resized_conversions_teach_the_resize_not_the_files():
     film, r = (2, "remux", "hevc"), 0.25
-    plain = [(1.0, 23, film, None)] * 100  # the curve, exactly
-    out = 1 - cq_to_savings_pct(23)
-    resized = [((1 - out * r ** 0.6) / cq_to_savings_pct(23), 23, film, r)] * 100
+    plain = [(left(23), 23, film, None)] * 100  # the curve, exactly
+    resized = [(left(23) * r ** 0.6, 23, film, r)] * 100
     model = sm.fit(plain + resized)
     assert model.factor(film) == pytest.approx(1.0)  # the resized ones didn't inflate remuxes
     assert model.resize_alpha == pytest.approx((100 * 0.6 + sm.K * sm.RESIZE_ALPHA) / (100 + sm.K), abs=1e-3)
@@ -210,7 +256,7 @@ async def test_the_quality_presets_say_it(test_db, monkeypatch):
     got = await settings_route.get_quality_presets()
     assert got["learned_from"] == 120
     assert [p["savings_pct"] for p in got["presets"]] == [
-        round(cq_to_savings_pct(p["cq"]) * 0.5 * 100) for p in got["presets"]]
+        round((1 - left(p["cq"]) * 0.5) * 100) for p in got["presets"]]
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
@@ -230,7 +276,7 @@ async def test_scans_estimate_with_it(test_db, tmp_path, monkeypatch):
     b = sm.band(sm.bits_per_pixel(size, probe["duration"], 320, 240))
     monkeypatch.setattr(sm, "_model", sm.SavingsModel(
         {(): 1.0, (b,): 1.0, (b, "other"): 1.0, (b, "other", "mpeg4"): 0.5}, samples=40))
-    expected = int(size * cq_to_savings_pct(23) * 0.5)
+    expected = int(size * (1 - left(23) * 0.5))
     watched = await scanned_from_probe(str(film), probe, ["mpeg4"], 23)
     assert watched.video_conv_savings_bytes == expected and watched.estimated_savings_bytes == expected
     async with aiosqlite.connect(test_db) as db:

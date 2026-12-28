@@ -71,9 +71,9 @@ async def test_they_use_what_conversions_taught(env, monkeypatch):
     monkeypatch.setattr(sm, "_model", sm.SavingsModel(
         {(): 1.0, (3,): 1.0, (3, "other"): 1.0, (3, "other", "h264"): 0.5}, samples=40))
     card, modal = await _both(env)
-    assert card == modal == int(GB * cq_to_savings_pct(20) * 0.5)
+    assert card == modal == int(GB * (1 - (1 - cq_to_savings_pct(20)) * 0.5))
     row = {"file_size": GB, "duration": 600, "video_width": 1920, "video_height": 1080, "video_codec": "h264"}
-    assert _job_savings({"job_type": "convert", "nvenc_cq": 20}, row, [], 20) == int(GB * cq_to_savings_pct(20) * 0.5)
+    assert _job_savings({"job_type": "convert", "nvenc_cq": 20}, row, [], 20) == int(GB * (1 - (1 - cq_to_savings_pct(20)) * 0.5))
 
 
 @pytest.mark.asyncio

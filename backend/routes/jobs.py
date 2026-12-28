@@ -433,7 +433,8 @@ def _job_savings(job: dict, row: dict, audio: list[dict], quality: dict, landing
     removed = sum(t.get("size_estimate_bytes") or 0 for t in audio if t.get("stream_index") in remove)
     saved = min(removed, size)
     if job["job_type"] in ("convert", "combined"):
-        if landings and job.get("vmaf_target") and not 0 < (row.get("duration") or 0) < MIN_DURATION:
+        searched = bool(landings and job.get("vmaf_target") and not 0 < (row.get("duration") or 0) < MIN_DURATION)
+        if searched:
             encoder = (job.get("encoder") or quality.get("default_encoder") or "nvenc").lower()
             cq = landings.expected_cq(job["file_path"], job["vmaf_target"], encoder)
         elif (job.get("encoder") or "") == "libx265" and job.get("libx265_crf") is not None:
@@ -445,7 +446,7 @@ def _job_savings(job: dict, row: dict, audio: list[dict], quality: dict, landing
         saved += int((size - saved) * current().video_pct(
             cq, file_size=size, duration=row.get("duration") or 0, width=row.get("video_width") or 0,
             height=row.get("video_height") or 0, codec=row.get("video_codec"), path=row.get("file_path"),
-            target_resolution=job.get("target_resolution") or target_resolution()))
+            target_resolution=job.get("target_resolution") or target_resolution(), searched=searched))
     return saved
 
 
@@ -2763,7 +2764,8 @@ async def _estimate_jobs_impl(payload: EstimateRequest):
                     next(cq for cq in (expected_cq, savings_cq, file_cq) if cq is not None),
                     file_size=row["file_size"] or 0,
                     duration=row["duration"], width=row["video_width"], height=row["video_height"],
-                    codec=row.get("video_codec"), path=fp, target_resolution=file_target)
+                    codec=row.get("video_codec"), path=fp, target_resolution=file_target,
+                    searched=expected_cq is not None)
                 estimated_savings += int(row["file_size"] * pct)
                 file_cqs.append(file_cq)
 
