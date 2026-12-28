@@ -25,7 +25,8 @@ The new file replaces the original only if it passes all of these:
    thrown away. Dolby Vision profiles 7 and 8 keep their Dolby Vision, or the
    conversion fails ([Encoding guide](encoding-guide.md#hdr-and-dolby-vision)).
 5. **It's smaller.** A new file larger than the original isn't used, and
-   the file is marked ignored so it isn't tried again. Tracks you asked to
+   the file is noted as "came out larger", so automatic queueing skips it
+   (Add to Queue converts it again). Tracks you asked to
    remove are still removed, from the original. With originals kept for N
    days, the larger file waits beside the original (in `.shrinkerr-review/`)
    as long, and **Keep anyway** in the Queue's Completed tab puts it in
@@ -75,7 +76,7 @@ it is and the conversion still counts as done.
 
 ## Undo
 
-Queue → Completed → **Undo** puts the original back while it's still kept
+Queue → Completed → **Restore original** puts the original back while it's still kept
 (the first option above). The original is restored first; the converted file
 is removed only after that worked. If another file is now where the original
 goes, Undo stops and changes nothing.
