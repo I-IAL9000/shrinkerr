@@ -333,7 +333,8 @@ class ServerClient:
                               vmaf_reject_params: dict | None = None,
                               review: dict | None = None,
                               review_result: dict | None = None,
-                              frames: list | None = None) -> dict:
+                              frames: list | None = None,
+                              kept_original: dict | None = None) -> dict:
         resp = await self._post_node("/api/nodes/report-complete", {
             "node_id": node_id, "job_id": job_id,
             "success": success, "output_path": output_path,
@@ -345,7 +346,7 @@ class ServerClient:
             "vmaf_rejected": vmaf_rejected, "vmaf_reject_reason": vmaf_reject_reason,
             "vmaf_reject_params": vmaf_reject_params,
             "review": review, "review_result": review_result,
-            "frames": frames,
+            "frames": frames, "kept_original": kept_original,
         })
         resp.raise_for_status()
         return resp.json()
@@ -465,6 +466,7 @@ async def execute_job(client: ServerClient, node_id: str, job: dict, worker_capa
         result = None
         frames = None
         replaced_source = False  # did an output replace the original? (v0.10.0)
+        kept_original = None  # why the encode wasn't used: larger, or the video kept as it is (v0.10.0)
 
         if job_type in ("convert", "combined"):
             # Use job's encoder if this worker supports it; otherwise fall back
@@ -632,6 +634,17 @@ async def execute_job(client: ServerClient, node_id: str, job: dict, worker_capa
                                              error_key="errors.cancelledByUser")
                 return
 
+            # As on the server (queue.py): a video this encode can't keep the HDR
+            # of stays as it is, and the rest of the job still runs.
+            from backend.queue import is_video_kept
+            video_kept = None
+            if not result.get("success") and is_video_kept(result.get("error_key")):
+                video_kept = {k: result.get(k) for k in ("error", "error_key", "error_params")}
+                print(f"[WORKER] Job {job_id}: {result['error']}", flush=True)
+                result = {"success": True, "output_path": file_path, "space_saved": 0}
+            if video_kept or result.get("skipped_larger"):
+                kept_original = {"video_kept": video_kept, "held": result.get("held")}
+
             if result.get("error"):
                 print(f"[WORKER] Job {job_id} failed: {result['error']}", flush=True)
                 await client.report_complete(
@@ -655,12 +668,15 @@ async def execute_job(client: ServerClient, node_id: str, job: dict, worker_capa
                 return
             space_saved = result.get("space_saved", 0)
             current_file_path = result.get("output_path", file_path)
-            replaced_source = not (result.get("vmaf_rejected") or result.get("skipped_larger"))
+            replaced_source = not (result.get("vmaf_rejected") or kept_original)
 
         # Audio/subtitle track removal — only "audio" jobs need the separate remux pass.
-        # "combined" jobs already applied the removals inline during conversion.
+        # "combined" jobs already applied the removals inline during conversion, unless
+        # its encode wasn't used: then they're made to the original, as the server
+        # does (Dec 2026). Not to a disc, which can't be remuxed.
         cleanup_backup = None
-        if job_type == "audio":
+        if job_type == "audio" or (kept_original and not probe.get("disc_type") and (
+                job_type == "combined" or job.get("direct_play_remux"))):
             audio_remove = json.loads(job.get("audio_tracks_to_remove") or "[]") if isinstance(job.get("audio_tracks_to_remove"), str) else (job.get("audio_tracks_to_remove") or [])
             sub_remove = json.loads(job.get("subtitle_tracks_to_remove") or "[]") if isinstance(job.get("subtitle_tracks_to_remove"), str) else (job.get("subtitle_tracks_to_remove") or [])
 
@@ -710,6 +726,10 @@ async def execute_job(client: ServerClient, node_id: str, job: dict, worker_capa
                 if not audio_result.get("success"):
                     error = audio_result.get("error") or "Track removal failed"
                     print(f"[WORKER] Audio remux failed: {error}", flush=True)
+                    held = ((kept_original or {}).get("held") or {}).get("state") or {}
+                    if held.get("review_path"):  # a failed job offers no Keep anyway
+                        from backend.converter import discard_review_output
+                        discard_review_output(held["review_path"])
                     await client.report_complete(node_id, job_id, False, error=error,
                                                  error_key=audio_result.get("error_key"),
                                                  error_params=audio_result.get("error_params"))
@@ -736,6 +756,7 @@ async def execute_job(client: ServerClient, node_id: str, job: dict, worker_capa
             vmaf_reject_reason=result.get("vmaf_reject_reason") if result else None,
             vmaf_reject_params=result.get("vmaf_reject_params") if result else None,
             frames=frames,
+            kept_original=kept_original,
         )
 
     except Exception as exc:

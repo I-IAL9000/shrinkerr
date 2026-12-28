@@ -214,6 +214,9 @@ class CompletionReport(BaseModel):
     review_result: dict | None = None
     # Before / after frames (v0.10.0, frames.py): [{"t", "before", "after"}], base64 JPEGs.
     frames: list[dict] | None = None
+    # The encode wasn't used (v0.10.0): {"video_kept": why, or None when it came
+    # out larger, "held": the larger output kept for Keep anyway (worker paths)}.
+    kept_original: dict | None = None
 
 
 class MetricsReport(BaseModel):
@@ -626,6 +629,19 @@ async def request_job(req: RequestJobBody, request: Request):
                 await db.close()
         except Exception as exc:
             print(f"[NODES] Couldn't look up where the VMAF target search starts (non-fatal): {exc}", flush=True)
+    # Whether the file has a direct-play problem a remux fixes, should the
+    # worker's encode not be used: only this server's Scanner knows (v0.10.0).
+    if assigned.get("direct_play"):
+        from backend.direct_play import job_fixes, problems_for
+        try:
+            db = await connect_db()
+            try:
+                found = (await problems_for(db, [job["file_path"]])).get(job["file_path"], [])
+            finally:
+                await db.close()
+            assigned["direct_play_remux"] = bool((set(found) & job_fixes(assigned)) - {"video"})
+        except Exception as exc:
+            print(f"[NODES] Direct-play check failed (non-fatal): {exc}", flush=True)
     # libx265 defaults the CPU worker should use for an NVENC job:
     #   1. Explicit "NVENC→CPU fallback" (user intentionally tuned these)
     #   2. Main libx265 settings IF libx265 is the server's default encoder
@@ -854,17 +870,44 @@ async def report_progress(req: ProgressReport, request: Request):
     return {"ok": True, "cancelled": cancelled}
 
 
-async def _record_review(db, nm, req: "CompletionReport") -> dict:
-    """A remote conversion held for review (v0.10.0): store it as the local
-    worker's _hold_for_review does, with the paths as this server sees them."""
-    from datetime import datetime, timezone
-    state = dict(req.review or {})
+async def _record_kept_original(db, nm, req: "CompletionReport") -> None:
+    """A remote encode that wasn't used, recorded as the local worker does
+    (v0.10.0): why, on the job; the Scanner's note, which keeps automatic
+    queueing off the file; and the larger output held for Keep anyway."""
+    from backend.queue import _quality_tried, larger_note, mark_came_out_larger
+    video_kept, held = req.kept_original.get("video_kept"), req.kept_original.get("held")
+    result = {"encoding_stats": req.encoding_stats, "held": held}
+    note = ((video_kept.get("error"), video_kept.get("error_key"), video_kept.get("error_params"))
+            if video_kept else larger_note(result))
+    if held:
+        held = {**held, "state": await _held_state(nm, req.node_id, held.get("state"))}
+    await db.execute(
+        "UPDATE jobs SET error_log = ?, error_key = ?, error_params = ?, review_json = ? WHERE id = ?",
+        (note[0], note[1], json.dumps(note[2]) if note[2] else None, json.dumps(held) if held else None, req.job_id))
+    async with db.execute("SELECT file_path FROM jobs WHERE id = ?", (req.job_id,)) as cur:
+        job = await cur.fetchone()
+    if job:
+        await mark_came_out_larger(db, [job["file_path"]], "video_kept" if video_kept else "conversion_larger",
+                                   {"error_key": video_kept.get("error_key")} if video_kept else _quality_tried(result))
+
+
+async def _held_state(nm, node_id: str, held: dict | None) -> dict:
+    """A held output's paths as this server sees them."""
+    state = dict(held or {})
     for key in ("input_path", "review_path", "final_path"):
         if state.get(key):
-            state[key] = await nm.translate_path(state[key], req.node_id, "to_server")
+            state[key] = await nm.translate_path(state[key], node_id, "to_server")
     state["external_sub_files"] = [
-        {**f, "path": await nm.translate_path(f["path"], req.node_id, "to_server")}
+        {**f, "path": await nm.translate_path(f["path"], node_id, "to_server")}
         for f in state.get("external_sub_files") or [] if isinstance(f, dict) and f.get("path")]
+    return state
+
+
+async def _record_review(db, nm, req: "CompletionReport") -> dict:
+    """A remote conversion held for review (v0.10.0): store it as the local
+    worker's _hold_for_review does."""
+    from datetime import datetime, timezone
+    state = await _held_state(nm, req.node_id, req.review)
     await db.execute(
         "UPDATE jobs SET status = 'review', progress = 100, fps = NULL, eta_seconds = NULL, completed_at = ?, "
         "space_saved = ?, vmaf_score = ?, review_json = ?, review_approved = 0, assigned_node_id = NULL, "
@@ -964,6 +1007,8 @@ async def report_complete(req: CompletionReport, request: Request):
                      "errors.vmafRejected" if params else "errors.vmafBelowThreshold",
                      json.dumps(params) if params else None, req.job_id),
                 )
+            if req.kept_original:
+                await _record_kept_original(db, nm, req)
             # Store backup path
             if req.backup_path:
                 bp = await nm.translate_path(req.backup_path, req.node_id, "to_server")
@@ -1014,9 +1059,12 @@ async def report_complete(req: CompletionReport, request: Request):
                     else output_path != source_path or req.space_saved > 0)
         if replaced:
             import backend.database as _database
-            from backend.queue import refresh_converted_scan_row
+            from backend.queue import held_follows_cleanup, refresh_converted_scan_row
             await refresh_converted_scan_row(_database.DB_PATH, req.job_id, source_path, output_path,
-                                             (req.encoding_stats or {}).get("output_codec"))
+                                             (req.encoding_stats or {}).get("output_codec"),
+                                             encoded=job["job_type"] != "audio" and not req.kept_original)
+            if req.kept_original:
+                await held_follows_cleanup(_database.DB_PATH, req.job_id, output_path)
             db = await connect_db()
             try:
                 # finalized_at: the output replaced the original, so neither

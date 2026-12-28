@@ -191,6 +191,35 @@ def _quality_tried(result: dict) -> dict:
     return out
 
 
+def larger_note(result: dict) -> tuple[str, str, dict]:
+    """A completed job's note that its encode came out larger (error_log,
+    error_key, error_params); held: kept a while for Keep anyway."""
+    pct = abs(round(float((result.get("encoding_stats") or {}).get("ratio") or 0)))
+    return (f"The converted file was {pct}% larger than the original, so the original was kept.",
+            "errors.encodeLarger", {"pct": pct, "held": bool(result.get("held"))})
+
+
+async def held_follows_cleanup(db_path: str, job_id: int, current_path: str) -> None:
+    """The job's clean-up rewrote the original after its larger output was
+    held: Keep anyway goes by the file as it is now — it took it for another
+    release and deleted the held one (Dec 2026)."""
+    db = await JobQueue(db_path)._connect()
+    try:
+        async with db.execute("SELECT review_json FROM jobs WHERE id = ? AND review_json IS NOT NULL", (job_id,)) as cur:
+            row = await cur.fetchone()
+        if not row:
+            return
+        held = json.loads(row["review_json"])
+        st = await asyncio.to_thread(os.stat, current_path)
+        held["state"].update(input_path=current_path, source_size=st.st_size, source_mtime=st.st_mtime)
+        await db.execute("UPDATE jobs SET review_json = ? WHERE id = ?", (json.dumps(held), job_id))
+        await db.commit()
+    except Exception as exc:
+        print(f"[WORKER] Couldn't point the held larger output at the cleaned file (non-fatal): {exc}", flush=True)
+    finally:
+        await db.close()
+
+
 async def _target_when_queued(db) -> float:
     """Settings' VMAF target as a conversion is queued — the job keeps it,
     whatever Settings say later (0: off; v0.10.0)."""
@@ -1373,14 +1402,16 @@ async def plan_against_file(db_path: str, job: dict, probe: dict, audio_remove: 
 
 
 async def refresh_converted_scan_row(db_path: str, job_id: int, file_path: str,
-                                     current_file_path: str, output_codec: Optional[str] = None) -> Optional[dict]:
+                                     current_file_path: str, output_codec: Optional[str] = None,
+                                     encoded: bool = True) -> Optional[dict]:
     """Point a job and its scan_results row at the output that replaced
     `file_path` (now at `current_file_path`): new path, size, codec, and the
     re-probed tracks sorted again. Shared by the local worker and remote-node
     completions, which never updated the row (H7, v0.10.0). Returns the
     output's probe (None if it failed) for the caller to reuse (M7).
     `output_codec` is the codec the job encoded ("hevc" / "av1"), for when
-    the output can't be probed."""
+    the output can't be probed. `encoded` False: only its tracks changed (a
+    worker's clean-up marked the file converted, Dec 2026)."""
     from backend.scanner import probe_file
     _queue = JobQueue(db_path)
     import json as _json
@@ -1500,13 +1531,12 @@ async def refresh_converted_scan_row(db_path: str, job_id: int, file_path: str,
             # v0.3.136+.
             update_cols = [
                 "file_path = ?",
-                "video_codec = ?",  # the output's, not always HEVC: AV1 too (v0.10.0)
+                "video_codec = COALESCE(?, video_codec)",  # the output's, not always HEVC: AV1 too (v0.10.0)
                 "link_count = NULL",  # a new file: no other links (v0.10.0)
-                "needs_conversion = 0",
-                "video_conv_savings_bytes = 0",  # nothing left to save
-                "converted = 1",
-                "is_new = 0",
-                "new_detected_at = NULL",
+                *(["needs_conversion = 0",
+                   "video_conv_savings_bytes = 0",  # nothing left to save
+                   "converted = 1"] if encoded else []),
+                *(["is_new = 0", "new_detected_at = NULL"] if encoded or current_file_path != file_path else []),
                 # The output is always a single file, never a disc.
                 # This row may have started as a disc-marker row
                 # (disc_type='bdmv'/'dvd'); clear it so the file
@@ -1516,7 +1546,7 @@ async def refresh_converted_scan_row(db_path: str, job_id: int, file_path: str,
                 "disc_type = NULL",
             ]
             update_params: list = [current_file_path,
-                                   (fresh or {}).get("video_codec") or output_codec or "hevc"]
+                                   (fresh or {}).get("video_codec") or (output_codec or "hevc" if encoded else None)]
             if new_size is not None:
                 update_cols.append("file_size = ?")
                 update_params.append(new_size)
@@ -1544,6 +1574,9 @@ async def refresh_converted_scan_row(db_path: str, job_id: int, file_path: str,
                                   None if facts["video_interlaced"] is None else int(facts["video_interlaced"]),
                                   None if facts["video_vfr"] is None else int(facts["video_vfr"]),
                                   facts["video_dar"] or None, facts["video_bitrate"]]
+                if not encoded:  # a clean-up can drop its Dolby Vision
+                    update_cols.append("hdr_format = ?")
+                    update_params.append(fresh.get("hdr_format"))
             update_params.append(file_path)  # WHERE
             await db_path.execute(
                 f"UPDATE scan_results SET {', '.join(update_cols)} WHERE file_path = ?",
@@ -3268,9 +3301,7 @@ class QueueWorker:
                 else:
                     # Held with originals kept, for Keep anyway (keep_larger).
                     held = result.get("held")
-                    pct = abs(round(float((result.get("encoding_stats") or {}).get("ratio") or 0)))
-                    completion_note = (f"The converted file was {pct}% larger than the original, so the original was kept.",
-                                       "errors.encodeLarger", {"pct": pct, "held": bool(held)})
+                    completion_note = larger_note(result)
                     if held:
                         try:
                             db_h = await self._db()
@@ -3684,6 +3715,8 @@ class QueueWorker:
                             await db_r.close()
                     except Exception as _rexc:
                         print(f"[WORKER] post-remux scan_results reconcile failed (non-fatal): {_rexc}", flush=True)
+                    if _inline_cleanup:
+                        await held_follows_cleanup(self.db_path, job_id, _new_out)
 
                 # Persist the remux command/log/stats so the Completed
                 # tab's expanded view has content for audio-only jobs.

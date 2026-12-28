@@ -231,3 +231,156 @@ async def test_webhook_status(test_db, monkeypatch):
     assert (await webhook_status())["paused"] is False
     worker._paused = True
     assert (await webhook_status())["paused"] is True
+
+
+LARGER = {"success": True, "space_saved": 0, "error": None, "skipped_larger": True, "had_track_removal": True,
+          "encoding_stats": {"encoder": "libx265", "crf": 20, "ratio": -16.4, "skipped_larger": True, "output_codec": "hevc"}}
+HDR_KEPT = {"success": False, "output_path": None, "space_saved": 0, "error": "This encode would lose its HDR",
+            "error_key": "errors.hdrKept8Bit", "error_params": None}
+
+
+async def _kept_on_a_worker(monkeypatch, tmp_path, converted, remux=None, **job):
+    """What a worker does and reports when the encode isn't used."""
+    src = tmp_path / "Movie.mkv"
+    src.write_bytes(b"x")
+    kept = []
+
+    async def fake_probe(path, *a, **kw):
+        return dict(PROBE)
+
+    async def fake_convert(**kwargs):
+        return {"output_path": str(src), **converted}
+
+    async def fake_remux(input_path, keep_audio_indices, duration=0, **kw):
+        kept.append((keep_audio_indices, kw.get("keep_subtitle_indices")))
+        return remux or {"success": True, "output_path": input_path, "space_saved": 7, "backup_path": "/b/Movie.mkv"}
+
+    monkeypatch.setattr(backend.scanner, "probe_file", fake_probe)
+    monkeypatch.setattr(backend.converter, "convert_file", fake_convert)
+    monkeypatch.setattr(backend.audio, "remux_audio", fake_remux)
+    client = FakeClient()
+    await worker_mode.execute_job(client, "node-1", {
+        "id": 7, "file_path": str(src), "job_type": "combined", "encoder": "libx265",
+        "audio_tracks_to_remove": "[2]", "subtitle_tracks_to_remove": "[5]", **job}, ["libx265"])
+    return kept, client.completed[-1]
+
+
+@pytest.mark.parametrize("converted", [LARGER, HDR_KEPT])
+@pytest.mark.asyncio
+async def test_a_worker_still_cleans_up_when_the_encode_isnt_used(monkeypatch, tmp_path, converted):
+    kept, (success, report) = await _kept_on_a_worker(monkeypatch, tmp_path, converted)
+    assert kept == [([1, 3], [4])]
+    assert success and report["replaced_source"] and report["space_saved"] == 7
+    assert report["backup_path"] == "/b/Movie.mkv"
+    assert (report["kept_original"]["video_kept"] or {}).get("error_key") == converted.get("error_key")
+
+
+@pytest.mark.parametrize("wanted", [True, False])
+@pytest.mark.asyncio
+async def test_a_plain_conversion_that_isnt_used_remuxes_only_for_a_fix(monkeypatch, tmp_path, wanted):
+    """`direct_play_remux`: the server's word that the file has a problem a remux fixes."""
+    kept, (success, report) = await _kept_on_a_worker(
+        monkeypatch, tmp_path, {**LARGER, "had_track_removal": False}, job_type="convert",
+        audio_tracks_to_remove="[]", subtitle_tracks_to_remove="[]", direct_play="1", direct_play_remux=wanted)
+    assert success and len(kept) == wanted and report["replaced_source"] is wanted
+
+
+@pytest.mark.asyncio
+async def test_a_failed_cleanup_leaves_no_held_output(monkeypatch, tmp_path):
+    held = tmp_path / ".shrinkerr-review" / "Movie.mkv"
+    held.parent.mkdir()
+    held.write_bytes(b"x")
+    _, (success, _) = await _kept_on_a_worker(
+        monkeypatch, tmp_path, {**LARGER, "held": {"state": {"review_path": str(held)}, "result": {}}},
+        remux={"success": False, "error": "no"})
+    assert not success and not held.parent.exists()
+
+
+async def _reported(test_db, node_api, src, job_type, **report):  # noqa: F811
+    """A worker's report for `src`, recorded: its Scanner row, job and mark."""
+    import backend.routes.nodes as nodes_route
+    nm, request = node_api
+    await _setup(test_db, {}, mappings=[{"server": str(src.parent), "worker": "/mnt"}])
+    async with aiosqlite.connect(test_db) as db:
+        await db.execute(
+            "INSERT INTO scan_results (file_path, file_size, video_codec, needs_conversion, video_conv_savings_bytes, "
+            "audio_tracks_json, scan_timestamp) VALUES (?, 1000, 'h264', 1, 500, '[]', '2026-12-28')", (str(src),))
+        await db.commit()
+    queue = JobQueue(test_db)
+    job_id = await queue.add_job(str(src), job_type, encoder="libx265", audio_tracks_to_remove=[2])
+    await _assigned(nm, request)
+    await nodes_route.report_complete(nodes_route.CompletionReport(
+        node_id="node-1", job_id=job_id, success=True, output_path=f"/mnt/{src.name}", **report), request)
+    async with aiosqlite.connect(test_db) as db:
+        db.row_factory = aiosqlite.Row
+        async with db.execute("SELECT * FROM scan_results") as cur:
+            row = dict(await cur.fetchone())
+        async with db.execute("SELECT * FROM ignored_files") as cur:
+            marks = [(r["file_path"], r["reason"], json.loads(r["details"])) for r in await cur.fetchall()]
+    return row, await _job(test_db, job_id), marks
+
+
+@needs_libx265
+@pytest.mark.asyncio
+async def test_a_workers_cleanup_doesnt_mark_the_file_converted(test_db, node_api, tmp_path):  # noqa: F811
+    src = _dual_audio(tmp_path / "Film.mkv")
+    row, _, _ = await _reported(test_db, node_api, src, "audio", space_saved=5, replaced_source=True)
+    assert (row["video_codec"], row["needs_conversion"], row["converted"]) == ("h264", 1, 0)
+    assert row["video_conv_savings_bytes"] > 0
+    assert row["file_size"] == src.stat().st_size and len(json.loads(row["audio_tracks_json"])) == 3
+
+
+@needs_libx265
+@pytest.mark.asyncio
+async def test_a_workers_larger_result_is_recorded_like_the_servers(test_db, node_api, tmp_path):  # noqa: F811
+    src = _dual_audio(tmp_path / "Film.mkv")
+    held = {"state": {"input_path": "/mnt/Film.mkv", "review_path": "/mnt/.shrinkerr-review/Film.mkv",
+                      "final_path": "/mnt/Film.mkv", "source_size": 1, "source_mtime": 1.0}, "result": {"success": True}}
+    row, job, marks = await _reported(
+        test_db, node_api, src, "combined", space_saved=5, replaced_source=True,
+        encoding_stats=LARGER["encoding_stats"], kept_original={"video_kept": None, "held": held})
+    assert (row["video_codec"], row["needs_conversion"], row["converted"]) == ("h264", 1, 0)
+    assert (job["status"], job["error_key"]) == ("completed", "errors.encodeLarger")
+    assert json.loads(job["error_params"]) == {"pct": 16, "held": True}
+    assert marks == [(str(src), "conversion_larger", {"encoder": "libx265", "crf": 20, "pct": 16})]
+    state = json.loads(job["review_json"])["state"]
+    assert state["review_path"] == str(tmp_path / ".shrinkerr-review" / "Film.mkv")
+    # The clean-up rewrote the original since: Keep anyway goes by the file as it is now.
+    assert (state["input_path"], state["source_size"]) == (str(src), src.stat().st_size)
+    assert abs(state["source_mtime"] - src.stat().st_mtime) < 1
+
+
+@needs_libx265
+@pytest.mark.asyncio
+async def test_a_workers_kept_video_says_why(test_db, node_api, tmp_path):  # noqa: F811
+    src = _dual_audio(tmp_path / "Film.mkv")
+    row, job, marks = await _reported(
+        test_db, node_api, src, "combined", replaced_source=False,
+        kept_original={"video_kept": {"error": "This encode would lose its HDR", "error_key": "errors.hdrKept8Bit"}})
+    assert (job["status"], job["error_key"], job["review_json"]) == ("completed", "errors.hdrKept8Bit", None)
+    assert marks == [(str(src), "video_kept", {"error_key": "errors.hdrKept8Bit"})] and row["needs_conversion"] == 1
+
+
+@needs_libx265
+@pytest.mark.asyncio
+async def test_keep_anyway_after_a_cleanup(test_db, film):  # noqa: F811
+    """The same job's clean-up rewrote the original: Keep anyway took that for
+    another release and deleted the held file."""
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=24:d=2",
+                    "-f", "lavfi", "-i", "sine=d=2", "-map", "0:v", "-map", "1:a", "-map", "1:a", "-c:v", "mpeg4",
+                    "-b:v", "100k", "-c:a", "aac", "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=ger",
+                    str(film)], check=True)
+    async with aiosqlite.connect(test_db) as db:
+        await db.execute("CREATE TRIGGER with_removal AFTER INSERT ON jobs BEGIN UPDATE jobs SET job_type = 'combined', "
+                         "audio_tracks_to_remove = '[2]' WHERE id = new.id; END")
+        await db.commit()
+    queue, worker, job_id = await _larger(test_db, film, keep_days=7)
+    assert [a[0] for a in _audio(film)] == ["eng"]  # the clean-up ran
+    assert await queue.keep_larger(job_id)
+    worker.place_approved()
+    await worker._placing
+    job = await _job(test_db, job_id)
+    assert (job["status"], job["error_key"]) == ("completed", None)
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_name",
+                          "-of", "csv=p=0", job["file_path"]], capture_output=True, text=True).stdout.strip()
+    assert out == "hevc"
