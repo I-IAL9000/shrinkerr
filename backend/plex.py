@@ -161,6 +161,39 @@ async def refresh_plex_sections_for_files(file_paths: list[str]) -> int:
     return refreshed
 
 
+TRASH_POLL_SECONDS = 5
+TRASH_WAIT_SECONDS = 30 * 60
+_trash_waiting: set[str] = set()  # the libraries whose trash is about to be emptied
+
+
+async def _plex_scanning(url: str, token: str) -> bool:
+    """Whether Plex is scanning a library, its collections' refresh at the end
+    of the scan included. Raises when Plex can't say."""
+    async with httpx.AsyncClient(timeout=10) as client:
+        resp = await client.get(f"{url.rstrip('/')}/activities",
+                                headers={"X-Plex-Token": token, "Accept": "application/xml"})
+        resp.raise_for_status()
+    return any(a.get("type") == "library.update.section" for a in ET.fromstring(resp.text).iter("Activity"))
+
+
+async def _wait_for_plex_scans(url: str, token: str) -> bool:
+    """Wait until Plex scans no library. False when it still does, or can't
+    say, after TRASH_WAIT_SECONDS."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + TRASH_WAIT_SECONDS
+    while True:
+        try:
+            if not await _plex_scanning(url, token):
+                return True
+            why = "Plex is still scanning"
+        except Exception as exc:
+            why = f"can't tell whether Plex is scanning: {describe_error(exc)}"
+        if loop.time() >= deadline:
+            print(f"[PLEX] Trash not emptied, {why}. The next conversion in the library empties it", flush=True)
+            return False
+        await asyncio.sleep(TRASH_POLL_SECONDS)
+
+
 async def empty_plex_trash(section_id: str, *, delay_seconds: int = 0) -> bool:
     """Send 'Empty Trash' to a specific Plex library section.
 
@@ -175,14 +208,27 @@ async def empty_plex_trash(section_id: str, *, delay_seconds: int = 0) -> bool:
     sections happen to register the deletion faster, hence the
     asymmetric symptom. v0.3.100+.
 
-    Returns True if trash was emptied, False if Plex isn't configured or request failed.
+    It also waits until Plex scans no library, this one or another (v0.10.0):
+    emptying trash while Plex refreshed another library's collections after a
+    scan left both waiting for each other, and Plex answered nothing until it
+    was killed. One request empties it for every conversion waiting.
+
+    Returns True if trash was emptied, False if Plex isn't configured, it
+    never stopped scanning, another call is about to do it or the request failed.
     """
     if delay_seconds > 0:
         await asyncio.sleep(delay_seconds)
 
     url, token, _ = await _get_plex_settings()
-    if not url or not token:
+    if not url or not token or section_id in _trash_waiting:
         return False
+
+    _trash_waiting.add(section_id)
+    try:
+        if not await _wait_for_plex_scans(url, token):
+            return False
+    finally:
+        _trash_waiting.discard(section_id)
 
     try:
         async with httpx.AsyncClient(timeout=15) as client:

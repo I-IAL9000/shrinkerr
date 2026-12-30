@@ -89,6 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Demo mode never hands out the API key, backups or download scripts; links in the in-app changelog only open http(s) addresses; scan progress and cancel files live in the data folder instead of fixed names in `/tmp`.
 
 ### Fixed
+- **Plex's trash is emptied between scans, not during them**: "Empty trash after scan" could empty it while Plex was scanning, and the two could block each other until Plex was restarted. It waits for the scans to end now, and empties a library's trash once for all the conversions waiting.
 - **A media folder moved to another share is followed**: once the new folder is added in Settings, the watcher moves its files there with your changes and their jobs, and queues again the jobs that failed because the file was gone. It kept the old folder's files listed and never looked in the new one.
 - **Discs get their direct-play fixes**: a converted Blu-ray or DVD (folder or ISO) now gets its image subtitles as SRT and its stereo track; Add to Queue offered both and the conversion left them out.
 - **Estimates no longer promise 95% for large files**: they scale the size of the output, not the savings, so remuxes learned at one CQ aren't estimated far too high at another. They learn from conversions with a VMAF target too: one with a target is estimated by what those saved, not by the job's CQ.
