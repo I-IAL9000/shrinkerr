@@ -381,7 +381,9 @@ def external_sub_inputs(ext_subs: list[dict], optional: bool = True) -> tuple[li
     for es in ext_subs:
         if es["path"] not in paths:
             paths.append(es["path"])
-        stream = es.get("idx_stream")
+        # A stream already read into SRT (image_subs_to_srt) is a file of its
+        # own: asked for its number in the .idx, a conversion left it out.
+        stream = es.get("idx_stream") if es["path"].lower().endswith(".idx") else None
         spec = f"{paths.index(es['path']) + 1}:s" + (f":{stream}" if stream is not None else "")
         maps.append(spec + ("?" if optional else ""))
     return paths, maps

@@ -3,6 +3,12 @@ read them (v0.10.0). The Consequences of Love's .idx/.sub holds Italian,
 English and French: Shrinkerr listed one UND track, OCR'd it for minutes and
 found nothing, and a conversion merged all three streams with the first
 re-tagged und."""
+import json
+import shutil
+import subprocess
+
+import pytest
+
 from backend.audio import build_remux_cmd
 from backend.converter import _build_ffmpeg_cmd_impl, delete_merged_external_subs
 from backend.scanner import detect_external_subtitles, merge_external_subs, vobsub_stream_languages
@@ -72,6 +78,38 @@ def test_the_merge_maps_each_stream_once():
         assert f"-map 2:s{optional} " in cmd
         assert "-metadata:s:s:0 language=ita" in cmd and "-metadata:s:s:1 language=fre" in cmd
         assert "-metadata:s:s:2 language=eng" in cmd
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+@pytest.mark.parametrize("build", ["cleanup", "conversion"])
+def test_the_streams_read_into_srt_are_merged(tmp_path, build):
+    """Bionicle 3 (2 Jan 2027): each stream's SRT (image_subs_to_srt) is a
+    file of its own, and was asked for the stream's number in the .idx: a
+    clean-up failed ("Stream map '' matches no streams", exit 234), and a
+    conversion left the subtitle out without a word, its language going to
+    the next one."""
+    src, out = tmp_path / "in.mkv", tmp_path / "out.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=128x72:d=2", "-f", "lavfi",
+                    "-i", "sine=d=2", "-c:v", "mpeg4", "-c:a", "aac", str(src)], check=True)
+    ocr = []
+    for n, lang in ((1, "eng"), (6, "ice")):
+        srt = tmp_path / f"x{n}.srt"
+        srt.write_text(f"1\n00:00:00,100 --> 00:00:01,000\nIn {lang}\n")
+        ocr.append({"path": str(srt), "codec": "subrip", "language": lang, "title": "SRT (OCR)",
+                    "external_path": "/m/Film.idx", "idx_stream": n})
+    if build == "cleanup":
+        cmd = build_remux_cmd(str(src), str(out), [1], keep_subtitle_indices=[], external_subtitle_files=ocr)
+    else:
+        cmd = _build_ffmpeg_cmd_impl(str(src), str(out), encoder="libx265", libx265_preset="ultrafast",
+                                     external_subtitle_files=ocr, subtitle_streams=[])
+    subprocess.run([cmd[0], "-v", "error", *cmd[1:]], check=True, timeout=60)
+    probe = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "s", "-show_streams", "-of", "json",
+                                       str(out)], capture_output=True, check=True).stdout)
+    assert [(t["codec_name"], t["tags"]["language"]) for t in probe["streams"]] == [("subrip", "eng"), ("subrip", "ice")]
+    for n, lang in enumerate(("eng", "ice")):
+        text = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-map", f"0:s:{n}", "-f", "srt", "-"],
+                              capture_output=True, text=True, check=True).stdout
+        assert f"In {lang}" in text
 
 
 def test_merged_pairs_go_whole(tmp_path):
